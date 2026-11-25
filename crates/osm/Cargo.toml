@@ -1,0 +1,13 @@
+[package]
+name = "rp-osm"
+description = "Сборка графа дорог из .osm.pbf: офлайн-утилита, вне рантайма приложения"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "rp-build-graph"
+path = "src/main.rs"
+
+[dependencies]

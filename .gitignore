@@ -1,0 +1,21 @@
+# Локальный toolchain и кэши — вне git
+.tools/
+target/
+
+# Локальные скиллы и настройки агента
+.dsh/
+
+# Данные региона (генерируются rp-build-graph, качаются отдельно)
+assets/*.rkyv
+assets/*.pmtiles
+assets/*.osm.pbf
+
+# Frontend
+ui/node_modules/
+ui/dist/
+
+# ОС и IDE
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
