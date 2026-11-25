@@ -1,62 +1,76 @@
-# Окружение и сборка
+# Окружение и сборка (C#)
 
-## Что установлено
+## Что есть в системе
 
 | Компонент | Где | Версия |
 |---|---|---|
-| rustup + cargo + rustc | `<проект>\.tools\cargo`, `<проект>\.tools\rustup` | 1.100.0 |
-| GNU-цепочка Rust | toolchain `stable-x86_64-pc-windows-gnu` (по умолчанию) | 1.100.0 |
-| MinGW-w64 (gcc, ld) | `E:\dev\mingw64` | gcc 16.2.0, UCRT, posix-seh |
+| .NET SDK | `C:\Program Files\dotnet` | 7.0.410 |
+| .NET Runtime | там же | 7.0.20 |
+| Windows Desktop Runtime (WPF) | там же | 7.0.20 |
 
-Три вынужденных отступления от обычной установки:
+**Важно:** .NET 7 вне поддержки (EOL с мая 2024). Проект собран на нём, потому что это то, что
+установлено. Для .NET 8 LTS достаточно поставить SDK локально и поменять `TargetFramework`:
 
-1. Rust и кэши — в проекте, а не в `C:\Users\<user>\.cargo`: запись в профиль запрещена.
-2. MinGW — в `E:\dev\mingw64`, а не в проекте: GNU-линкер ломается на пробелах в пути
-   («WRoutes Provider»).
-3. `TMP`/`TEMP` — в проекте: системный `Temp` недоступен.
-
-## Сборка
-
-В системе отключено выполнение `.ps1`, поэтому обёртка сделана на `.cmd`:
-
-```cmd
-build.cmd build
-build.cmd test
-build.cmd clippy
-build.cmd fmt
+```powershell
+Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile .\dotnet-install.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\dotnet-install.ps1 -Channel 8.0 -InstallDir <проект>\.dotnet
 ```
 
-Обёртка выставляет `RUSTUP_HOME`, `CARGO_HOME`, `TMP`/`TEMP` и `PATH` только на время
-команды. Если запускаете `cargo` напрямую, эти переменные нужно выставить самому —
-см. содержимое `build.cmd`.
+## Сборка и проверки
+
+```powershell
+$env:DOTNET_CLI_HOME = "$PWD\.dotnet-home"   # иначе dotnet пишет в профиль, а туда нельзя
+$env:NUGET_PACKAGES  = "$PWD\.nuget\packages"
+$env:TMP = "$PWD\.tools\tmp"; $env:TEMP = $env:TMP
+
+dotnet build WRoutes.sln
+dotnet run --project tests\WRoutes.Core.Checks
+```
+
+Проверки — консольный раннер без внешних пакетов: печатает `ok`/`FAIL` по каждой проверке
+и возвращает 1, если хоть одна упала. Сейчас их 6, все зелёные.
+
+## Почему проверки не на xUnit
+
+`dotnet test` поднимает тестовый хост архитектуры **x86**, а в системе установлена только x64-среда.
+Доустановить runtime-паки (`Microsoft.NETCore.App.Runtime.win-x64`) не удалось: `api.nuget.org`
+в этой сети недоступен, а v2-фид отдаёт по этим идентификаторам ошибку.
+
+Поэтому TDD-цикл идёт через консольный раннер, а xUnit вернём, когда появится полный SDK
+(или после установки .NET 8 LTS). Проверки при этом переносятся почти дословно.
+
+## NuGet
+
+`api.nuget.org` (v3) в этой сети недоступен: TLS-соединение обрывается. Работает v2-фид
+`https://www.nuget.org/api/v2`, он и прописан в `nuget.config`.
+
+Что это значит на практике:
+
+- restore с новыми пакетами запускается один раз **с полным доступом** (песочница не пропускает TLS),
+  пакеты кэшируются в `.nuget\packages` внутри проекта;
+- дальше `dotnet build --no-restore` работает офлайн;
+- `dotnet restore -r win-x64` (или `--arch x64`) в этой сети не пройдёт: runtime-паки недоступны.
+
+Сейчас в решении **нет ни одного внешнего пакета**, поэтому сборка и проверки идут полностью
+офлайн. OsmSharp, Mapsui и BruTile появятся на итерациях 1 и 3.
+
+## Публикация
+
+```powershell
+dotnet publish src/WRoutes.App -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true
+```
+
+Требует runtime-паки из NuGet, то есть сначала нужно решить вопрос доступа к ним.
 
 ## Git
 
-Песочница DSH не даёт писать в `.git`: `git add` и `git commit` падают с
-`Unable to create '.git/index.lock': Permission denied`, даже когда сама папка
-доступна на запись. Поэтому коммиты делает либо пользователь в своём терминале,
-либо агент с разовым разрешением на полный доступ. Чтение (`git log`, `git status`,
-`git diff`) работает обычно.
+Песочница не даёт писать в `.git`: `git add` и `git commit` падают с
+`Unable to create '.git/index.lock': Permission denied`. Коммиты делает либо пользователь в своём
+терминале, либо агент с разовым полным доступом. Чтение (`git log`, `git diff`) работает обычно.
 
-## Ограничение: MSVC для Tauri
+## Архив Rust-версии
 
-Tauri на Windows официально требует MSVC и Windows SDK. Их в системе нет: VS 2019
-Community установлена на `T:\Microsoft Visual Studio\Community` без C++ workload,
-`link.exe` и `Windows Kits` отсутствуют.
-
-Сейчас ядро и CLI собираются на GNU — для алгоритмов этого достаточно. Для оконного
-приложения нужно один раз выполнить в PowerShell **от имени администратора**:
-
-```powershell
-winget install --id Microsoft.VisualStudio.2022.BuildTools -e --accept-package-agreements --accept-source-agreements --override "--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
-```
-
-После установки переключить цепочку на MSVC:
-
-```cmd
-.tools\cargo\bin\rustup.exe toolchain install stable-x86_64-pc-windows-msvc
-.tools\cargo\bin\rustup.exe default stable-x86_64-pc-windows-msvc
-build.cmd build
-```
-
-Альтернатива без установки: интерфейс на `egui` (план B) — ему хватает GNU-цепочки.
+`legacy/rust-spike/` — замороженный каркас на Rust 1.100 (GNU-цепочка, MinGW в `E:\dev\mingw64`).
+Собирать его не нужно; внутри есть свой `README.md`, `build.cmd` и исходные документы.
+Локальный toolchain Rust (около 1,5 ГБ) лежит в `legacy/rust-spike/.tools`, в git не входит
+и может быть удалён, когда пропадёт необходимость возвращаться к Rust.

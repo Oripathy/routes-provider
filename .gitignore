@@ -1,18 +1,24 @@
-# Локальный toolchain и кэши — вне git
+# Билд-артефакты .NET
+bin/
+obj/
+*.user
+.vs/
+
+# Локальные кэши, пакеты и toolchain
+.nuget/
+.dotnet/
+.dotnet-home/
 .tools/
 target/
+.tmp-*/
 
 # Локальные скиллы и настройки агента
 .dsh/
 
-# Данные региона (генерируются rp-build-graph, качаются отдельно)
-assets/*.rkyv
-assets/*.pmtiles
+# Данные региона (качаются и генерируются отдельно)
+assets/*.mbtiles
 assets/*.osm.pbf
-
-# Frontend
-ui/node_modules/
-ui/dist/
+assets/graph.bin
 
 # ОС и IDE
 Thumbs.db
