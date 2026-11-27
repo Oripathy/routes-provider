@@ -4,6 +4,9 @@
 с ограничениями (высота, разрушения, светофоры, повороты), пропускная способность и время
 прохождения колонны. Десктоп, без бэкенда, без сети в рантайме.
 
+**Статус:** итерации 0 и 1 сделаны — решение собирается, OSM читается, граф строится и
+сохраняется, 17 проверок зелёные. Светофоры пока учитываются только в узлах графа (см. SETUP.md).
+
 Предыдущая версия на Rust сохранена в `legacy/rust-spike/` — как справка по модели домена,
 не как рабочий код.
 
@@ -45,7 +48,7 @@ routes-provider/
 │  │   ├─ Scenarios/                 # Scenario, ScenarioValidator, BlockReason
 │  │   └─ CoreException.cs
 │  ├─ WRoutes.Data/                  # импорт и хранение
-│  │   ├─ Osm/                       # OsmPbfReader, TagMapping, RoadDefaults, GraphBuilder
+│  │   ├─ Osm/                       # OsmPbfReader (+ Pbf/ProtoReader), TagMapping, RoadDefaults, GraphBuilder
 │  │   └─ Storage/                   # GraphStore: версия формата, сжатие, загрузка/сохранение
 │  ├─ WRoutes.App/                   # WPF (net8.0-windows)
 │  │   ├─ App.xaml
@@ -190,7 +193,9 @@ public static class ConvoyEstimator
 
 ### Osm
 
-- `OsmPbfReader` — обёртка над OsmSharp: чтение узлов и путей потоком, без загрузки всего PBF в память.
+- `OsmPbfReader` — собственный минимальный декодер OSM PBF: блоки, zlib, dense nodes, пути.
+  Внешних библиотек нет; `ProtoReader` читает protobuf wire-формат (varint, zigzag, length-delimited).
+  Ссылки путей дельта-кодированы — разворачиваются в абсолютные идентификаторы.
 - `TagMapping` — теги → `RoadClass`, `maxheight` (`3.5`, `3.5 m`, `default`), `maxspeed` (включая
   `RU:urban`), `lanes`, `oneway`, `tunnel`, `bridge`.
 - `RoadDefaults` — ёмкость и скорость по классу (motorway 2200 авт/ч на полосу, primary 1800,
@@ -219,7 +224,7 @@ public static class ConvoyEstimator
 
 ## 7. WRoutes.Import
 
-`dotnet run --project src/WRoutes.Import -- --pbf region.osm.pbf --out assets/graph.bin --stats`
+`dotnet run --project src/WRoutes.Import -- --pbf region.osm.pbf --out assets/graph.bin`
 
 Печатает: число узлов и рёбер, доля рёбер с `maxheight`, распределение по классам, время сборки.
 Этот вывод — первый тест качества данных региона.
@@ -228,7 +233,7 @@ public static class ConvoyEstimator
 
 | Пакет | Зачем | Когда |
 |---|---|---|
-| `OsmSharp` | чтение `.osm.pbf` | итерация 1 |
+| — (свой декодер) | чтение `.osm.pbf` | итерация 1, сделано |
 | `Mapsui.Wpf`, `BruTile.MbTiles` | карта и офлайн-подложка | итерация 3 |
 | `CommunityToolkit.Mvvm` | MVVM без ручного `INotifyPropertyChanged` | итерация 3 |
 | — (без пакетов) | проверки: свой раннер в `tests/WRoutes.Core.Checks` | итерация 2 |

@@ -1,2 +1,98 @@
-﻿// See https://aka.ms/new-console-template for more information
-Console.WriteLine("Hello, World!");
+using System.Diagnostics;
+using WRoutes.Core.Domain;
+using WRoutes.Data.Osm;
+using WRoutes.Data.Osm.Pbf;
+using WRoutes.Data.Storage;
+
+var pbfPath = Argument(args, "--pbf");
+var outputPath = Argument(args, "--out");
+
+if (pbfPath is null || outputPath is null)
+{
+    Console.Error.WriteLine("usage: rp-import --pbf <region.osm.pbf> --out <graph.bin>");
+    Console.Error.WriteLine();
+    Console.Error.WriteLine("Собирает граф дорог из OSM PBF и печатает статистику качества данных.");
+    return 2;
+}
+
+if (!File.Exists(pbfPath))
+{
+    Console.Error.WriteLine($"файл не найден: {pbfPath}");
+    return 2;
+}
+
+var stopwatch = Stopwatch.StartNew();
+Console.WriteLine($"чтение {pbfPath}");
+
+var extract = OsmPbfReader.Read(pbfPath);
+Console.WriteLine(
+    $"PBF: узлов {extract.NodeRecords}, путей {extract.WayRecords} (дорог {extract.Ways.Count}), " +
+    $"светофоров {extract.Signals.Count} — {stopwatch.ElapsedMilliseconds} мс");
+
+var (graph, stats) = GraphBuilder.Build(extract);
+Console.WriteLine(
+    $"граф: узлов {stats.Nodes}, рёбер {stats.Edges}, длиной {stats.LengthKm:0.0} км; " +
+    $"путей использовано {stats.WaysUsed}, пропущено {stats.WaysSkipped} — {stopwatch.ElapsedMilliseconds} мс");
+
+var byClass = new Dictionary<RoadClass, int>();
+var withHeight = 0;
+var tunnels = 0;
+var bridges = 0;
+var signals = 0;
+
+for (var i = 0; i < graph.NodeCount; i++)
+{
+    if (graph.Node(new NodeId(i)).Signals > 0)
+    {
+        signals++;
+    }
+}
+
+for (var i = 0; i < graph.EdgeCount; i++)
+{
+    var edge = graph.Edge(new EdgeId(i));
+    byClass[edge.Class] = byClass.GetValueOrDefault(edge.Class) + 1;
+    if (edge.MaxHeight is not null)
+    {
+        withHeight++;
+    }
+
+    if (edge.Flags.HasFlag(EdgeFlags.Tunnel))
+    {
+        tunnels++;
+    }
+
+    if (edge.Flags.HasFlag(EdgeFlags.Bridge))
+    {
+        bridges++;
+    }
+}
+
+Console.WriteLine($"светофоров в графе: {signals}");
+Console.WriteLine($"рёбер с ограничением высоты: {withHeight} ({Share(withHeight, graph.EdgeCount)}), тоннелей: {tunnels}, мостов: {bridges}");
+
+foreach (var pair in byClass.OrderByDescending(p => p.Value))
+{
+    Console.WriteLine($"  {pair.Key,-12} {pair.Value,7} ({Share(pair.Value, graph.EdgeCount)})");
+}
+
+GraphStore.Save(graph, outputPath);
+var sizeMb = new FileInfo(outputPath).Length / (1024.0 * 1024.0);
+Console.WriteLine($"сохранено {outputPath}: {sizeMb:0.0} МБ за {stopwatch.ElapsedMilliseconds} мс");
+return 0;
+
+static string? Argument(string[] values, string name)
+{
+    for (var i = 0; i < values.Length - 1; i++)
+    {
+        if (values[i] == name)
+        {
+            return values[i + 1];
+        }
+    }
+
+    return null;
+}
+
+static string Share(int part, int total) =>
+    total == 0 ? "0%" : $"{100.0 * part / total:0.0}%";

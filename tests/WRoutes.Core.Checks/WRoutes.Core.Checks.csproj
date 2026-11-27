@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\WRoutes.Core\WRoutes.Core.csproj" />
+    <ProjectReference Include="..\..\src\WRoutes.Data\WRoutes.Data.csproj" />
   </ItemGroup>
 
   <PropertyGroup>

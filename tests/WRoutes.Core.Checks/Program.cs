@@ -8,6 +8,20 @@ var checks = new (string Name, Action Body)[]
     ("Единицы: сложение метров и секунд", UnitsChecks.AddsMetersAndSeconds),
     ("GeoPoint: диапазоны широты и долготы", UnitsChecks.ValidatesGeoPointRange),
     ("VehiclesPerHour: отрицательная интенсивность отклоняется", UnitsChecks.RejectsNegativeIntensity),
+
+    ("Теги: классы дорог", TagChecks.MapsRoadClasses),
+    ("Теги: ограничение высоты", TagChecks.ParsesHeight),
+    ("Теги: скорость по умолчанию и тегам", TagChecks.ParsesSpeed),
+    ("Теги: полосы и направление", TagChecks.ParsesLanesAndOneway),
+    ("Теги: тоннель, мост, покрытие", TagChecks.ParsesFlags),
+
+    ("Граф: разрез пути в общем узле", GraphChecks.SplitsWayAtSharedNode),
+    ("Граф: оба направления и геометрия", GraphChecks.CreatesBothDirectionsAndGeometry),
+    ("Граф: высота, скорость, ёмкость", GraphChecks.AppliesHeightAndSpeed),
+    ("Геометрия: расстояние по сфере", GraphChecks.MeasuresGeometry),
+
+    ("PBF: узлы, пути и светофоры", PbfChecks.ReadsNodesWaysAndSignals),
+    ("Хранилище: сохранение и загрузка", StorageChecks.RoundTripsGraph),
 };
 
 var failed = 0;
