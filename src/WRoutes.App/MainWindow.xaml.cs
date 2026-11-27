@@ -1,28 +1,596 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+using System.Globalization;
+using System.IO;
 using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Data;
-using System.Windows.Documents;
 using System.Windows.Input;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
-using System.Windows.Navigation;
-using System.Windows.Shapes;
+using Mapsui;
+using Mapsui.Extensions;
+using Mapsui.Layers;
+using Mapsui.Nts;
+using Mapsui.Styles;
+using Microsoft.Win32;
+using NetTopologySuite.Geometries;
+using WRoutes.App.Services;
+using WRoutes.Core;
+using WRoutes.Core.Domain;
+using WRoutes.Core.Routing;
+using WRoutes.Core.Scenarios;
+using WRoutes.Core.Units;
+using WRoutes.Data.Storage;
+using Point = System.Windows.Point;
 
-namespace WRoutes.App
+namespace WRoutes.App;
+
+public partial class MainWindow : Window
 {
-    /// <summary>
-    /// Interaction logic for MainWindow.xaml
-    /// </summary>
-    public partial class MainWindow : Window
+    private static readonly Color RoadColor = Color.FromArgb(150, 130, 140, 150);
+    private static readonly Color BridgeColor = Color.FromArgb(190, 190, 160, 60);
+    private static readonly Color BlockedColor = Color.FromArgb(230, 220, 60, 60);
+    private static readonly Color RouteColor = Color.FromArgb(255, 60, 150, 255);
+    private static readonly Color StartColor = Color.FromArgb(255, 70, 200, 90);
+    private static readonly Color EndColor = Color.FromArgb(255, 240, 180, 40);
+
+    private readonly HashSet<int> _blocked = new();
+    private readonly MemoryLayer _roadsLayer;
+    private readonly MemoryLayer _blockedLayer;
+    private readonly MemoryLayer _routeLayer;
+    private readonly MemoryLayer _markersLayer;
+
+    private RoadGraph? _graph;
+    private NodeId? _from;
+    private NodeId? _to;
+    private Point _pressPoint;
+
+    // Границы рёбер в мировых координатах: без них поиск ближайшего ребра на регионе
+    // перебирал бы миллионы участков на каждый клик.
+    private double[]? _minX;
+    private double[]? _minY;
+    private double[]? _maxX;
+    private double[]? _maxY;
+
+    public MainWindow()
     {
-        public MainWindow()
+        InitializeComponent();
+
+        var map = new Map();
+        _roadsLayer = new MemoryLayer { Name = "Дороги" };
+        _blockedLayer = new MemoryLayer { Name = "Перекрытия" };
+        _routeLayer = new MemoryLayer { Name = "Маршрут" };
+        _markersLayer = new MemoryLayer { Name = "Точки" };
+
+        map.Layers.Add(_roadsLayer);
+        map.Layers.Add(_blockedLayer);
+        map.Layers.Add(_routeLayer);
+        map.Layers.Add(_markersLayer);
+        MapControl.Map = map;
+
+        MapControl.PreviewMouseLeftButtonDown += (_, e) => _pressPoint = e.GetPosition(MapControl);
+        MapControl.PreviewMouseLeftButtonUp += OnMapClick;
+
+        var cli = Environment.GetCommandLineArgs();
+        if (cli.Length > 1 && File.Exists(cli[1]))
         {
-            InitializeComponent();
+            LoadGraphFile(cli[1]);
         }
     }
+
+    private void OnLoadGraph(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Файл графа",
+            Filter = "Граф (*.bin)|*.bin|Все файлы (*.*)|*.*",
+        };
+
+        if (dialog.ShowDialog() == true)
+        {
+            LoadGraphFile(dialog.FileName);
+        }
+    }
+
+    /// <summary>Загружает граф из файла и готовит карту. Вынесено ради запуска из командной строки.</summary>
+    public void LoadGraphFile(string path)
+    {
+        try
+        {
+            _graph = GraphStore.Load(path);
+        }
+        catch (CoreException error)
+        {
+            MessageBox.Show(error.Message, "Не удалось загрузить граф", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        _blocked.Clear();
+        _from = null;
+        _to = null;
+        _routeLayer.Features = Array.Empty<IFeature>();
+        _markersLayer.Features = Array.Empty<IFeature>();
+        _blockedLayer.Features = Array.Empty<IFeature>();
+
+        DrawRoads();
+        BuildEdgeBoxes();
+        FitToGraph();
+        Status($"Граф: {_graph.NodeCount} узлов, {_graph.EdgeCount} рёбер. Выберите точку А на карте.");
+    }
+
+    private void DrawRoads()
+    {
+        if (_graph is null)
+        {
+            return;
+        }
+
+        // На больших регионах рисовать каждое ребро отдельным объектом нельзя:
+        // группируем основные классы в мультилинии, детально рисуем только города.
+        var features = _graph.EdgeCount <= 50_000 ? DetailedRoads() : GroupedRoads();
+        _roadsLayer.Features = features;
+        _roadsLayer.DataHasChanged();
+    }
+
+    private List<IFeature> DetailedRoads()
+    {
+        var features = new List<IFeature>(_graph!.EdgeCount);
+        for (var i = 0; i < _graph.EdgeCount; i++)
+        {
+            var edge = _graph.Edge(new EdgeId(i));
+            var line = ToLineString(_graph.Geometry(edge));
+            if (line is null)
+            {
+                continue;
+            }
+
+            var feature = new GeometryFeature(line);
+            var bridge = edge.Flags.HasFlag(EdgeFlags.Bridge);
+            feature.Styles.Add(new VectorStyle
+            {
+                Line = new Pen(bridge ? BridgeColor : RoadColor, bridge ? 1.8 : 1.0),
+                Fill = null,
+            });
+            features.Add(feature);
+        }
+
+        return features;
+    }
+
+    private List<IFeature> GroupedRoads()
+    {
+        var classes = new[]
+        {
+            RoadClass.Motorway,
+            RoadClass.Trunk,
+            RoadClass.Primary,
+            RoadClass.Secondary,
+            RoadClass.Tertiary,
+        };
+
+        var features = new List<IFeature>(classes.Length);
+        foreach (var roadClass in classes)
+        {
+            var lines = new List<LineString>();
+            for (var i = 0; i < _graph!.EdgeCount; i++)
+            {
+                var edge = _graph.Edge(new EdgeId(i));
+                if (edge.Class != roadClass)
+                {
+                    continue;
+                }
+
+                var line = ToLineString(_graph.Geometry(edge));
+                if (line is not null)
+                {
+                    lines.Add(line);
+                }
+            }
+
+            if (lines.Count == 0)
+            {
+                continue;
+            }
+
+            var feature = new GeometryFeature(new MultiLineString(lines.ToArray()));
+            feature.Styles.Add(new VectorStyle
+            {
+                Line = new Pen(RoadColor, Width(roadClass)),
+                Fill = null,
+            });
+            features.Add(feature);
+        }
+
+        return features;
+    }
+
+    private static double Width(RoadClass roadClass) => roadClass switch
+    {
+        RoadClass.Motorway => 2.2,
+        RoadClass.Trunk => 2.0,
+        RoadClass.Primary => 1.7,
+        RoadClass.Secondary => 1.3,
+        _ => 1.0,
+    };
+
+    private void OnMapClick(object sender, MouseButtonEventArgs e)
+    {
+        if (_graph is null)
+        {
+            return;
+        }
+
+        var position = e.GetPosition(MapControl);
+        if (Math.Abs(position.X - _pressPoint.X) > 6 || Math.Abs(position.Y - _pressPoint.Y) > 6)
+        {
+            return;
+        }
+
+        var world = MapControl.Map.Navigator.Viewport.ScreenToWorld(position.X, position.Y);
+        var geo = WorldMercator.ToGeo(world.X, world.Y);
+
+        if (ModeBlock.IsChecked == true)
+        {
+            ToggleNearestEdge(geo);
+            return;
+        }
+
+        var node = PathFinder.NearestNode(_graph, geo);
+        if (ModeA.IsChecked == true)
+        {
+            _from = node;
+        }
+        else
+        {
+            _to = node;
+        }
+
+        DrawMarkers();
+        Status($"Точка {(ModeA.IsChecked == true ? "А" : "Б")}: узел {node.Value}. " +
+               (_from is not null && _to is not null ? "Нажмите «Маршрут»." : "Выберите вторую точку."));
+    }
+
+    private void BuildEdgeBoxes()
+    {
+        if (_graph is null)
+        {
+            return;
+        }
+
+        var count = _graph.EdgeCount;
+        _minX = new double[count];
+        _minY = new double[count];
+        _maxX = new double[count];
+        _maxY = new double[count];
+
+        for (var i = 0; i < count; i++)
+        {
+            var points = _graph.Geometry(_graph.Edge(new EdgeId(i)));
+            var minX = double.MaxValue;
+            var minY = double.MaxValue;
+            var maxX = double.MinValue;
+            var maxY = double.MinValue;
+
+            foreach (var point in points)
+            {
+                var (x, y) = WorldMercator.FromGeo(point);
+                minX = Math.Min(minX, x);
+                minY = Math.Min(minY, y);
+                maxX = Math.Max(maxX, x);
+                maxY = Math.Max(maxY, y);
+            }
+
+            if (points.Length == 0)
+            {
+                minX = minY = maxX = maxY = 0;
+            }
+
+            _minX[i] = minX;
+            _minY[i] = minY;
+            _maxX[i] = maxX;
+            _maxY[i] = maxY;
+        }
+    }
+
+    private void ToggleNearestEdge(GeoPoint geo)
+    {
+        if (_graph is null)
+        {
+            return;
+        }
+
+        var world = WorldMercator.FromGeo(geo);
+        var best = -1;
+        var bestDistance = double.MaxValue;
+        const double threshold = 400;
+
+        for (var i = 0; i < _graph.EdgeCount; i++)
+        {
+            if (_minX is not null
+                && (world.X < _minX[i] - threshold || world.X > _maxX[i] + threshold
+                    || world.Y < _minY[i] - threshold || world.Y > _maxY[i] + threshold))
+            {
+                continue;
+            }
+
+            var edge = _graph.Edge(new EdgeId(i));
+            var points = _graph.Geometry(edge);
+            for (var k = 1; k < points.Length; k++)
+            {
+                var a = WorldMercator.FromGeo(points[k - 1]);
+                var b = WorldMercator.FromGeo(points[k]);
+                var distance = DistanceToSegment(world, a, b);
+                if (distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    best = i;
+                }
+            }
+        }
+
+        if (best < 0 || bestDistance > threshold)
+        {
+            return;
+        }
+
+        if (!_blocked.Remove(best))
+        {
+            _blocked.Add(best);
+        }
+
+        DrawBlocked();
+        if (_from is not null && _to is not null)
+        {
+            ComputeRoute();
+        }
+
+        Status($"Перекрытий: {_blocked.Count}");
+    }
+
+    private void DrawBlocked()
+    {
+        if (_graph is null)
+        {
+            return;
+        }
+
+        var features = new List<IFeature>();
+        foreach (var index in _blocked)
+        {
+            var line = ToLineString(_graph.Geometry(_graph.Edge(new EdgeId(index))));
+            if (line is null)
+            {
+                continue;
+            }
+
+            var feature = new GeometryFeature(line);
+            feature.Styles.Add(new VectorStyle { Line = new Pen(BlockedColor, 3.0), Fill = null });
+            features.Add(feature);
+        }
+
+        _blockedLayer.Features = features;
+        _blockedLayer.DataHasChanged();
+        BlockedText.Text = $"Перекрытий: {_blocked.Count}";
+    }
+
+    private void DrawMarkers()
+    {
+        if (_graph is null)
+        {
+            return;
+        }
+
+        var features = new List<IFeature>();
+
+        if (_from is { } from)
+        {
+            features.Add(Marker(_graph.Position(from), StartColor));
+        }
+
+        if (_to is { } to)
+        {
+            features.Add(Marker(_graph.Position(to), EndColor));
+        }
+
+        _markersLayer.Features = features;
+        _markersLayer.DataHasChanged();
+    }
+
+    private static IFeature Marker(GeoPoint point, Color color)
+    {
+        var (x, y) = WorldMercator.FromGeo(point);
+        var coordinates = new Coordinate[17];
+        for (var i = 0; i < 16; i++)
+        {
+            var angle = i * Math.PI / 8;
+            coordinates[i] = new Coordinate(x + (60 * Math.Cos(angle)), y + (60 * Math.Sin(angle)));
+        }
+
+        coordinates[16] = coordinates[0];
+
+        var feature = new GeometryFeature(new Polygon(new LinearRing(coordinates)));
+        feature.Styles.Add(new VectorStyle
+        {
+            Fill = new Brush(color),
+            Outline = new Pen(Color.Black, 1),
+        });
+        return feature;
+    }
+
+    private void OnRoute(object sender, RoutedEventArgs e)
+    {
+        if (_graph is null)
+        {
+            Status("Сначала загрузите граф.");
+            return;
+        }
+
+        if (_from is null || _to is null)
+        {
+            Status("Выберите точку А и точку Б.");
+            return;
+        }
+
+        ComputeRoute();
+    }
+
+    private void ComputeRoute()
+    {
+        if (_graph is null || _from is null || _to is null)
+        {
+            return;
+        }
+
+        var scenario = BuildScenario();
+        var cost = new CostModel { VehicleSpeed = Kph.Create(Parse(SpeedBox.Text, 60)) };
+        var route = PathFinder.Shortest(_graph, scenario, cost, _from.Value, _to.Value);
+
+        if (route is null)
+        {
+            _routeLayer.Features = Array.Empty<IFeature>();
+            _routeLayer.DataHasChanged();
+            RouteTimeText.Text = "Пути нет";
+            RouteDistanceText.Text = "—";
+            RouteSegmentsText.Text = "—";
+            AlternativesList.ItemsSource = null;
+            Status("Маршрут не найден: все варианты перекрыты или не проходят по габаритам.");
+            return;
+        }
+
+        DrawRoute(route);
+        ShowRoute(route);
+
+        var alternatives = PathFinder.Alternatives(_graph, scenario, cost, _from.Value, _to.Value, 3);
+        AlternativesList.ItemsSource = alternatives
+            .Select((item, index) =>
+                $"{index + 1}. {item.Distance.Kilometers:0.00} км · {item.Time.Minutes:0} мин · {item.EdgeCount} уч.")
+            .ToList();
+    }
+
+    private Scenario BuildScenario()
+    {
+        var height = Parse(HeightBox.Text, 3.0);
+        var weight = Parse(WeightBox.Text, 10);
+        var speed = Parse(SpeedBox.Text, 60);
+        var vehicle = new Vehicle(Meters.Create(height), Meters.Create(2.5), weight, Kph.Create(speed));
+        var scenario = new Scenario(vehicle) { Load = LoadSlider.Value };
+
+        foreach (var index in _blocked)
+        {
+            scenario.Block(new EdgeId(index));
+        }
+
+        return scenario;
+    }
+
+    private void DrawRoute(Route route)
+    {
+        if (_graph is null)
+        {
+            return;
+        }
+
+        var coordinates = new List<Coordinate>();
+        foreach (var id in route.Edges)
+        {
+            var geometry = _graph.Geometry(_graph.Edge(id));
+            foreach (var point in geometry)
+            {
+                var (x, y) = WorldMercator.FromGeo(point);
+                if (coordinates.Count == 0
+                    || Math.Abs(coordinates[^1].X - x) > 0.01
+                    || Math.Abs(coordinates[^1].Y - y) > 0.01)
+                {
+                    coordinates.Add(new Coordinate(x, y));
+                }
+            }
+        }
+
+        if (coordinates.Count < 2)
+        {
+            return;
+        }
+
+        var feature = new GeometryFeature(new LineString(coordinates.ToArray()));
+        feature.Styles.Add(new VectorStyle { Line = new Pen(RouteColor, 4.0), Fill = null });
+        _routeLayer.Features = new[] { feature };
+        _routeLayer.DataHasChanged();
+    }
+
+    private void ShowRoute(Route route)
+    {
+        RouteTimeText.Text = $"Время: {route.Time.Minutes:0.0} мин";
+        RouteDistanceText.Text = $"Расстояние: {route.Distance.Kilometers:0.0} км";
+        RouteSegmentsText.Text = $"Участков: {route.EdgeCount}";
+        Status($"Маршрут: {route.Distance.Kilometers:0.0} км за {route.Time.Minutes:0.0} мин.");
+    }
+
+    private void OnResetBlocked(object sender, RoutedEventArgs e)
+    {
+        _blocked.Clear();
+        DrawBlocked();
+        _routeLayer.Features = Array.Empty<IFeature>();
+        _routeLayer.DataHasChanged();
+        Status("Перекрытия сброшены.");
+    }
+
+    private void FitToGraph()
+    {
+        if (_graph is null || _graph.NodeCount == 0)
+        {
+            return;
+        }
+
+        var minX = double.MaxValue;
+        var minY = double.MaxValue;
+        var maxX = double.MinValue;
+        var maxY = double.MinValue;
+
+        for (var i = 0; i < _graph.NodeCount; i++)
+        {
+            var (x, y) = WorldMercator.FromGeo(_graph.Position(new NodeId(i)));
+            minX = Math.Min(minX, x);
+            minY = Math.Min(minY, y);
+            maxX = Math.Max(maxX, x);
+            maxY = Math.Max(maxY, y);
+        }
+
+        MapControl.Map.Navigator.ZoomToBox(new MRect(minX, minY, maxX, maxY));
+    }
+
+    private static LineString? ToLineString(ReadOnlySpan<GeoPoint> points)
+    {
+        if (points.Length < 2)
+        {
+            return null;
+        }
+
+        var coordinates = new Coordinate[points.Length];
+        for (var i = 0; i < points.Length; i++)
+        {
+            var (x, y) = WorldMercator.FromGeo(points[i]);
+            coordinates[i] = new Coordinate(x, y);
+        }
+
+        return new LineString(coordinates);
+    }
+
+    private static double DistanceToSegment((double X, double Y) p, (double X, double Y) a, (double X, double Y) b)
+    {
+        var dx = b.X - a.X;
+        var dy = b.Y - a.Y;
+        var lengthSquared = (dx * dx) + (dy * dy);
+
+        if (lengthSquared < 1e-9)
+        {
+            return Math.Sqrt(((p.X - a.X) * (p.X - a.X)) + ((p.Y - a.Y) * (p.Y - a.Y)));
+        }
+
+        var t = Math.Clamp((((p.X - a.X) * dx) + ((p.Y - a.Y) * dy)) / lengthSquared, 0, 1);
+        var x = a.X + (t * dx);
+        var y = a.Y + (t * dy);
+        return Math.Sqrt(((p.X - x) * (p.X - x)) + ((p.Y - y) * (p.Y - y)));
+    }
+
+    private static double Parse(string text, double fallback) =>
+        double.TryParse(text.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+            ? value
+            : fallback;
+
+    private void Status(string message) => StatusText.Text = message;
 }

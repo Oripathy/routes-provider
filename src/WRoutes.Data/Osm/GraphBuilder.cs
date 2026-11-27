@@ -26,7 +26,7 @@ public static class GraphBuilder
 
         foreach (var way in extract.Ways)
         {
-            if (!TagMapping.TryRoadClass(way.Tags, out var roadClass) || way.Refs.Length < 2)
+            if (way.Refs.Length < 2)
             {
                 waysSkipped++;
                 continue;
@@ -38,13 +38,8 @@ public static class GraphBuilder
                 continue;
             }
 
-            var lanes = TagMapping.ParseLanes(way.Tags.GetValueOrDefault("lanes"), RoadDefaults.Lanes(roadClass));
-            var speed = TagMapping.ResolveSpeed(way.Tags.GetValueOrDefault("maxspeed"), roadClass);
-            var capacity = RoadDefaults.Capacity(roadClass, lanes);
-            var maxHeight = TagMapping.ParseMaxHeight(way.Tags.GetValueOrDefault("maxheight"));
-            var maxWeight = TagMapping.ParseMaxWeight(way.Tags.GetValueOrDefault("maxweight"));
-            var flags = TagMapping.ParseFlags(way.Tags);
-            var oneway = TagMapping.ParseOneway(way.Tags);
+            var attributes = way.Attributes;
+            var capacity = RoadDefaults.Capacity(attributes.Class, attributes.Lanes);
 
             var used = false;
             var start = 0;
@@ -68,10 +63,9 @@ public static class GraphBuilder
 
                 var from = NodeFor(builder, nodeMap, extract, refs[segmentStart]);
                 var to = NodeFor(builder, nodeMap, extract, refs[i]);
-
                 var signals = CountSignals(extract, refs, segmentStart, i);
 
-                Emit(builder, from, to, length, speed, lanes, signals, capacity, maxHeight, maxWeight, roadClass, flags, oneway, segment);
+                Emit(builder, from, to, length, attributes, capacity, signals, segment);
                 totalLengthMeters += length.Value;
                 used = true;
             }
@@ -85,7 +79,7 @@ public static class GraphBuilder
         var graph = builder.Build();
         var stats = new GraphBuildStats(
             waysUsed,
-            waysSkipped + (int)extract.SkippedWays,
+            waysSkipped,
             graph.NodeCount,
             graph.EdgeCount,
             totalLengthMeters / 1000.0);
@@ -98,50 +92,48 @@ public static class GraphBuilder
         NodeId from,
         NodeId to,
         Meters length,
-        Kph speed,
-        byte lanes,
-        byte signals,
+        WayAttributes attributes,
         VehiclesPerHour capacity,
-        Meters? maxHeight,
-        double? maxWeight,
-        RoadClass roadClass,
-        EdgeFlags flags,
-        OnewayMode oneway,
+        byte signals,
         List<GeoPoint> segment)
     {
         var forward = segment.ToArray();
 
-        if (oneway != OnewayMode.Backward)
+        if (attributes.Oneway != OnewayMode.Backward)
         {
-            builder.AddEdge(from, to, length, speed, lanes, signals, capacity, maxHeight, maxWeight, roadClass, flags, forward);
+            builder.AddEdge(
+                from,
+                to,
+                length,
+                attributes.Speed,
+                attributes.Lanes,
+                signals,
+                capacity,
+                attributes.MaxHeight,
+                attributes.MaxWeight,
+                attributes.Class,
+                attributes.Flags,
+                forward);
         }
 
-        if (oneway != OnewayMode.Forward)
+        if (attributes.Oneway != OnewayMode.Forward)
         {
             var backward = (GeoPoint[])forward.Clone();
             Array.Reverse(backward);
-            builder.AddEdge(to, from, length, speed, lanes, signals, capacity, maxHeight, maxWeight, roadClass, flags, backward);
+            builder.AddEdge(
+                to,
+                from,
+                length,
+                attributes.Speed,
+                attributes.Lanes,
+                signals,
+                capacity,
+                attributes.MaxHeight,
+                attributes.MaxWeight,
+                attributes.Class,
+                attributes.Flags,
+                backward);
         }
-    }
-
-    /// <summary>Светофоры на участке: узлы между началом и концом отрезка.</summary>
-    private static byte CountSignals(OsmExtract extract, List<long> refs, int start, int end)
-    {
-        if (extract.Signals.Count == 0)
-        {
-            return 0;
-        }
-
-        var count = 0;
-        for (var i = start; i <= end; i++)
-        {
-            if (extract.Signals.Contains(refs[i]))
-            {
-                count++;
-            }
-        }
-
-        return (byte)Math.Min(count, byte.MaxValue);
     }
 
     private static NodeId NodeFor(
@@ -162,7 +154,7 @@ public static class GraphBuilder
     }
 
     private static bool TryCollectGeometry(
-        OsmWay way,
+        RoadWay way,
         OsmExtract extract,
         out List<GeoPoint> points,
         out List<long> refs)
@@ -189,7 +181,26 @@ public static class GraphBuilder
         return true;
     }
 
-    private static Dictionary<long, int> CountNodeUsage(IEnumerable<OsmWay> ways)
+    private static byte CountSignals(OsmExtract extract, List<long> refs, int start, int end)
+    {
+        if (extract.Signals.Count == 0)
+        {
+            return 0;
+        }
+
+        var count = 0;
+        for (var i = start; i <= end; i++)
+        {
+            if (extract.Signals.Contains(refs[i]))
+            {
+                count++;
+            }
+        }
+
+        return (byte)Math.Min(count, byte.MaxValue);
+    }
+
+    private static Dictionary<long, int> CountNodeUsage(IEnumerable<RoadWay> ways)
     {
         var usage = new Dictionary<long, int>();
         foreach (var way in ways)

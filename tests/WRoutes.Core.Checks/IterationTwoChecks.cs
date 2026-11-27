@@ -284,10 +284,17 @@ public static class SignalChecks
         extract.Nodes[2] = GeoPoint.Create(56.001, 92.0);
         extract.Nodes[3] = GeoPoint.Create(56.002, 92.0);
         extract.Signals.Add(2);
-        extract.Ways.Add(new Data.Osm.OsmWay(10, new long[] { 1, 2, 3 }, new Dictionary<string, string>
-        {
-            ["highway"] = "residential",
-        }));
+        extract.Ways.Add(new Data.Osm.RoadWay(
+            10,
+            new long[] { 1, 2, 3 },
+            new Data.Osm.WayAttributes(
+                RoadClass.Residential,
+                Lanes: 1,
+                Kph.Create(60),
+                MaxHeight: null,
+                MaxWeight: null,
+                EdgeFlags.None,
+                Data.Osm.OnewayMode.Bidirectional)));
 
         var (graph, _) = Data.Osm.GraphBuilder.Build(extract);
         var forward = graph.Edge(new EdgeId(0));

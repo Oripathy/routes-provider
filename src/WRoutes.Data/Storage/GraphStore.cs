@@ -1,52 +1,93 @@
 using System.IO.Compression;
-using System.Text.Json;
-using System.Text.Json.Serialization;
+using System.Text;
 using WRoutes.Core;
 using WRoutes.Core.Domain;
 using WRoutes.Core.Units;
 
 namespace WRoutes.Data.Storage;
 
-/// <summary>Сохранение и загрузка графа: заголовок с версией, затем Brotli + JSON.</summary>
+/// <summary>
+/// Сохранение и загрузка графа. Формат потоковый: заголовок, затем Brotli и двоичные
+/// массивы. Никаких промежуточных строк и DTO — граф на миллионы рёбер не должен
+/// требовать лишней памяти.
+/// </summary>
 public static class GraphStore
 {
-    /// <summary>Текущая версия формата. Меняется при изменении DTO.</summary>
-    public const int CurrentVersion = 2;
+    /// <summary>Текущая версия формата. Меняется при изменении структуры файла.</summary>
+    public const int CurrentVersion = 3;
 
     private static readonly byte[] Magic = "WRG1"u8.ToArray();
 
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        Converters = { new JsonStringEnumConverter() },
-    };
-
     public static void Save(RoadGraph graph, string path)
     {
-        var dto = ToDto(graph);
-        var json = JsonSerializer.SerializeToUtf8Bytes(dto, JsonOptions);
+        using var file = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20);
+        file.Write(Magic);
+        file.Write(BitConverter.GetBytes(CurrentVersion));
 
-        using var output = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20);
-        output.Write(Magic);
-        output.Write(BitConverter.GetBytes(CurrentVersion));
+        using var compressor = new BrotliStream(file, CompressionLevel.Fastest, leaveOpen: true);
+        using var writer = new BinaryWriter(compressor, Encoding.UTF8, leaveOpen: true);
 
-        using var compressor = new BrotliStream(output, CompressionLevel.Optimal, leaveOpen: true);
-        compressor.Write(json);
+        writer.Write(graph.NodeCount);
+        writer.Write(graph.EdgeCount);
+
+        for (var i = 0; i < graph.NodeCount; i++)
+        {
+            var node = graph.Node(new NodeId(i));
+            writer.Write(node.Position.Lat);
+            writer.Write(node.Position.Lon);
+            writer.Write(node.Signals);
+        }
+
+        var geometryCount = 0;
+        for (var i = 0; i < graph.EdgeCount; i++)
+        {
+            var edge = graph.Edge(new EdgeId(i));
+            writer.Write(edge.From.Value);
+            writer.Write(edge.To.Value);
+            writer.Write(edge.Length.Value);
+            writer.Write(edge.SpeedLimit.Value);
+            writer.Write(edge.Lanes);
+            writer.Write(edge.Signals);
+            writer.Write(edge.Capacity.Value);
+
+            writer.Write(edge.MaxHeight is not null);
+            writer.Write(edge.MaxHeight?.Value ?? 0);
+
+            writer.Write(edge.MaxWeight is not null);
+            writer.Write(edge.MaxWeight ?? 0);
+
+            writer.Write((byte)edge.Class);
+            writer.Write((int)edge.Flags);
+            writer.Write(edge.FirstGeometryPoint);
+            writer.Write(edge.GeometryPointCount);
+
+            geometryCount += edge.GeometryPointCount;
+        }
+
+        writer.Write(geometryCount);
+        for (var i = 0; i < graph.EdgeCount; i++)
+        {
+            foreach (var point in graph.Geometry(graph.Edge(new EdgeId(i))))
+            {
+                writer.Write(point.Lat);
+                writer.Write(point.Lon);
+            }
+        }
     }
 
     public static RoadGraph Load(string path)
     {
-        using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20);
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20);
 
         var magic = new byte[Magic.Length];
-        input.ReadExactly(magic);
+        file.ReadExactly(magic);
         if (!magic.AsSpan().SequenceEqual(Magic))
         {
             throw new CoreException(ErrorCode.InvalidScenario, $"файл графа «{path}»: неверная подпись, это не файл графа");
         }
 
         var versionBytes = new byte[4];
-        input.ReadExactly(versionBytes);
+        file.ReadExactly(versionBytes);
         var version = BitConverter.ToInt32(versionBytes);
         if (version != CurrentVersion)
         {
@@ -55,148 +96,128 @@ public static class GraphStore
                 $"файл графа версии {version}, программа ожидает {CurrentVersion}: пересоберите граф из PBF");
         }
 
-        using var decompressor = new BrotliStream(input, CompressionMode.Decompress, leaveOpen: true);
-        var dto = JsonSerializer.Deserialize<GraphDto>(decompressor, JsonOptions)
-                  ?? throw new CoreException(ErrorCode.InvalidScenario, "файл графа пуст");
+        using var decompressor = new BrotliStream(file, CompressionMode.Decompress, leaveOpen: true);
+        using var reader = new BinaryReader(decompressor, Encoding.UTF8, leaveOpen: true);
 
-        return FromDto(dto);
-    }
+        var nodeCount = reader.ReadInt32();
+        var edgeCount = reader.ReadInt32();
 
-    private static GraphDto ToDto(RoadGraph graph)
-    {
-        var nodes = new NodeDto[graph.NodeCount];
-        for (var i = 0; i < graph.NodeCount; i++)
+        if (nodeCount < 0 || edgeCount < 0)
         {
-            var node = graph.Node(new NodeId(i));
-            nodes[i] = new NodeDto { Lat = node.Position.Lat, Lon = node.Position.Lon, Signals = node.Signals };
+            throw new CoreException(ErrorCode.InvalidScenario, "файл графа: отрицательное число узлов или рёбер");
         }
 
-        var edges = new EdgeDto[graph.EdgeCount];
-        var geometry = new List<GeoDto>();
-        for (var i = 0; i < graph.EdgeCount; i++)
-        {
-            var edge = graph.Edge(new EdgeId(i));
-            var offset = geometry.Count;
-            foreach (var point in graph.Geometry(edge))
-            {
-                geometry.Add(new GeoDto { Lat = point.Lat, Lon = point.Lon });
-            }
-
-            edges[i] = new EdgeDto
-            {
-                From = edge.From.Value,
-                To = edge.To.Value,
-                Length = edge.Length.Value,
-                Speed = edge.SpeedLimit.Value,
-                Lanes = edge.Lanes,
-                Signals = edge.Signals,
-                Capacity = edge.Capacity.Value,
-                MaxHeight = edge.MaxHeight?.Value,
-                MaxWeight = edge.MaxWeight,
-                Class = edge.Class,
-                Flags = edge.Flags,
-                GeometryOffset = offset,
-                GeometryCount = edge.GeometryPointCount,
-            };
-        }
-
-        return new GraphDto { Version = CurrentVersion, Nodes = nodes, Edges = edges, Geometry = geometry.ToArray() };
-    }
-
-    private static RoadGraph FromDto(GraphDto dto)
-    {
         var builder = new RoadGraphBuilder();
-        foreach (var node in dto.Nodes)
+        for (var i = 0; i < nodeCount; i++)
         {
-            builder.AddNode(GeoPoint.Create(node.Lat, node.Lon), node.Signals);
+            var lat = reader.ReadDouble();
+            var lon = reader.ReadDouble();
+            var signals = reader.ReadByte();
+            builder.AddNode(GeoPoint.Create(lat, lon), signals);
         }
 
-        foreach (var edge in dto.Edges)
+        var edges = new EdgeRecord[edgeCount];
+        var geometryCount = 0;
+
+        for (var i = 0; i < edgeCount; i++)
         {
-            if (edge.GeometryOffset < 0 || edge.GeometryCount < 0 || edge.GeometryOffset + edge.GeometryCount > dto.Geometry.Length)
+            var record = new EdgeRecord
+            {
+                From = reader.ReadInt32(),
+                To = reader.ReadInt32(),
+                Length = reader.ReadDouble(),
+                Speed = reader.ReadDouble(),
+                Lanes = reader.ReadByte(),
+                Signals = reader.ReadByte(),
+                Capacity = reader.ReadInt32(),
+                HasMaxHeight = reader.ReadBoolean(),
+                MaxHeight = reader.ReadDouble(),
+                HasMaxWeight = reader.ReadBoolean(),
+                MaxWeight = reader.ReadDouble(),
+                Class = (RoadClass)reader.ReadByte(),
+                Flags = (EdgeFlags)reader.ReadInt32(),
+                GeometryOffset = geometryCount,
+                GeometryCount = 0,
+            };
+
+            var offset = reader.ReadInt32();
+            var count = reader.ReadInt32();
+            record.GeometryOffset = offset;
+            record.GeometryCount = count;
+            edges[i] = record;
+            geometryCount += count;
+        }
+
+        var totalGeometry = reader.ReadInt32();
+        if (totalGeometry != geometryCount)
+        {
+            throw new CoreException(ErrorCode.InvalidScenario, "файл графа: несовпадение объёма геометрии");
+        }
+
+        var points = new GeoPoint[totalGeometry];
+        for (var i = 0; i < totalGeometry; i++)
+        {
+            var lat = reader.ReadDouble();
+            var lon = reader.ReadDouble();
+            points[i] = GeoPoint.Create(lat, lon);
+        }
+
+        foreach (var record in edges)
+        {
+            if (record.GeometryOffset < 0 || record.GeometryCount < 0
+                || record.GeometryOffset + record.GeometryCount > points.Length)
             {
                 throw new CoreException(ErrorCode.InvalidScenario, "файл графа: геометрия ребра выходит за границы массива");
             }
 
-            var points = new GeoPoint[edge.GeometryCount];
-            for (var i = 0; i < points.Length; i++)
-            {
-                var point = dto.Geometry[edge.GeometryOffset + i];
-                points[i] = GeoPoint.Create(point.Lat, point.Lon);
-            }
-
             builder.AddEdge(
-                new NodeId(edge.From),
-                new NodeId(edge.To),
-                Meters.Create(edge.Length),
-                Kph.Create(edge.Speed),
-                edge.Lanes,
-                edge.Signals,
-                VehiclesPerHour.Create(edge.Capacity),
-                edge.MaxHeight is null ? null : Meters.Create(edge.MaxHeight.Value),
-                edge.MaxWeight,
-                edge.Class,
-                edge.Flags,
-                points);
+                new NodeId(record.From),
+                new NodeId(record.To),
+                Meters.Create(record.Length),
+                Kph.Create(record.Speed),
+                record.Lanes,
+                record.Signals,
+                VehiclesPerHour.Create(record.Capacity),
+                record.HasMaxHeight ? Meters.Create(record.MaxHeight) : null,
+                record.HasMaxWeight ? record.MaxWeight : null,
+                record.Class,
+                record.Flags,
+                points.AsSpan(record.GeometryOffset, record.GeometryCount));
         }
 
         return builder.Build();
     }
 
-    private sealed class GraphDto
+    private struct EdgeRecord
     {
-        public int Version { get; set; }
+        public int From;
 
-        public NodeDto[] Nodes { get; set; } = Array.Empty<NodeDto>();
+        public int To;
 
-        public EdgeDto[] Edges { get; set; } = Array.Empty<EdgeDto>();
+        public double Length;
 
-        public GeoDto[] Geometry { get; set; } = Array.Empty<GeoDto>();
-    }
+        public double Speed;
 
-    private sealed class NodeDto
-    {
-        public double Lat { get; set; }
+        public byte Lanes;
 
-        public double Lon { get; set; }
+        public byte Signals;
 
-        public byte Signals { get; set; }
-    }
+        public int Capacity;
 
-    private sealed class GeoDto
-    {
-        public double Lat { get; set; }
+        public bool HasMaxHeight;
 
-        public double Lon { get; set; }
-    }
+        public double MaxHeight;
 
-    private sealed class EdgeDto
-    {
-        public int From { get; set; }
+        public bool HasMaxWeight;
 
-        public int To { get; set; }
+        public double MaxWeight;
 
-        public double Length { get; set; }
+        public RoadClass Class;
 
-        public double Speed { get; set; }
+        public EdgeFlags Flags;
 
-        public byte Lanes { get; set; }
+        public int GeometryOffset;
 
-        public byte Signals { get; set; }
-
-        public int Capacity { get; set; }
-
-        public double? MaxHeight { get; set; }
-
-        public double? MaxWeight { get; set; }
-
-        public RoadClass Class { get; set; }
-
-        public EdgeFlags Flags { get; set; }
-
-        public int GeometryOffset { get; set; }
-
-        public int GeometryCount { get; set; }
+        public int GeometryCount;
     }
 }
-

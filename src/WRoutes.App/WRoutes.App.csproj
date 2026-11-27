@@ -1,14 +1,20 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
     <ProjectReference Include="..\WRoutes.Core\WRoutes.Core.csproj" />
     <ProjectReference Include="..\WRoutes.Data\WRoutes.Data.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <PackageReference Include="BruTile.MbTiles" Version="4.1.0" />
+    <PackageReference Include="Mapsui.Wpf" Version="4.1.1" />
+  </ItemGroup>
+
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net7.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
   </PropertyGroup>
 

@@ -1,12 +1,68 @@
-﻿<Window x:Class="WRoutes.App.MainWindow"
+<Window x:Class="WRoutes.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:local="clr-namespace:WRoutes.App"
-        mc:Ignorable="d"
-        Title="MainWindow" Height="450" Width="800">
-    <Grid>
+        xmlns:mapsui="clr-namespace:Mapsui.UI.Wpf;assembly=Mapsui.UI.Wpf"
+        Title="WRoutes — маршрутизация жизнеобеспечения"
+        Height="820" Width="1280"
+        Background="#1E1E1E">
+    <DockPanel>
+        <ToolBarTray DockPanel.Dock="Top" Background="#2D2D30">
+            <ToolBar Background="#2D2D30">
+                <Button Content="Загрузить граф…" Click="OnLoadGraph" Padding="8,2"/>
+                <Separator/>
+                <RadioButton x:Name="ModeA" Content="Точка А" GroupName="Mode" IsChecked="True" Foreground="White" VerticalAlignment="Center"/>
+                <RadioButton x:Name="ModeB" Content="Точка Б" GroupName="Mode" Foreground="White" VerticalAlignment="Center"/>
+                <RadioButton x:Name="ModeBlock" Content="Перекрыть" GroupName="Mode" Foreground="White" VerticalAlignment="Center"/>
+                <Separator/>
+                <Button Content="Маршрут" Click="OnRoute" Padding="8,2"/>
+                <Button Content="Сбросить перекрытия" Click="OnResetBlocked" Padding="8,2"/>
+            </ToolBar>
+        </ToolBarTray>
 
-    </Grid>
+        <StatusBar DockPanel.Dock="Bottom" Background="#2D2D30">
+            <TextBlock x:Name="StatusText" Foreground="#D0D0D0" Text="Загрузите граф: файл graph.bin или .bin из импорта"/>
+        </StatusBar>
+
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="340"/>
+            </Grid.ColumnDefinitions>
+
+            <mapsui:MapControl x:Name="MapControl" Grid.Column="0"/>
+
+            <ScrollViewer Grid.Column="1" Background="#252526" VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="12" TextElement.Foreground="#E0E0E0">
+
+                    <TextBlock Text="Машина" FontSize="15" FontWeight="Bold" Margin="0,0,0,8"/>
+
+                    <TextBlock Text="Высота, м"/>
+                    <TextBox x:Name="HeightBox" Text="3.0" Margin="0,2,0,8"/>
+
+                    <TextBlock Text="Масса, т"/>
+                    <TextBox x:Name="WeightBox" Text="10" Margin="0,2,0,8"/>
+
+                    <TextBlock Text="Скорость, км/ч"/>
+                    <TextBox x:Name="SpeedBox" Text="60" Margin="0,2,0,8"/>
+
+                    <TextBlock Text="Загруженность дорог"/>
+                    <Slider x:Name="LoadSlider" Minimum="0" Maximum="1" Value="0" TickFrequency="0.1" Margin="0,2,0,12"/>
+
+                    <TextBlock Text="Результат" FontSize="15" FontWeight="Bold" Margin="0,4,0,8"/>
+
+                    <TextBlock x:Name="RouteTimeText" Text="—" FontSize="14"/>
+                    <TextBlock x:Name="RouteDistanceText" Text="—"/>
+                    <TextBlock x:Name="RouteSegmentsText" Text="—" Margin="0,0,0,8"/>
+                    <TextBlock x:Name="BlockedText" Text="Перекрытий: 0"/>
+
+                    <TextBlock Text="Варианты" FontSize="15" FontWeight="Bold" Margin="0,12,0,6"/>
+                    <ListBox x:Name="AlternativesList" Height="150" Background="#1E1E1E" Foreground="#E0E0E0"/>
+
+                    <TextBlock Text="Подсказка" FontSize="15" FontWeight="Bold" Margin="0,12,0,6"/>
+                    <TextBlock TextWrapping="Wrap" Foreground="#B0B0B0"
+                               Text="Выберите режим и щёлкните по карте: точка А и точка Б задаются по ближайшему перекрёстку, режим «Перекрыть» переключает ближайший участок дороги. Затем нажмите «Маршрут»."/>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+    </DockPanel>
 </Window>

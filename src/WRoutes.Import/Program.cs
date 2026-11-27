@@ -9,12 +9,32 @@ using WRoutes.Data.Osm;
 using WRoutes.Data.Osm.Pbf;
 using WRoutes.Data.Storage;
 
+var graphPath = Argument(args, "--graph");
+if (graphPath is not null)
+{
+    var loadWatch = Stopwatch.StartNew();
+    var loaded = GraphStore.Load(graphPath);
+    Console.WriteLine(
+        $"граф загружен: узлов {loaded.NodeCount}, рёбер {loaded.EdgeCount} за {loadWatch.ElapsedMilliseconds} мс");
+
+    var loadFrom = Argument(args, "--route-from");
+    var loadTo = Argument(args, "--route-to");
+    if (loadFrom is not null && loadTo is not null)
+    {
+        PrintRoute(loaded, ParsePoint(loadFrom), ParsePoint(loadTo));
+    }
+
+    return 0;
+}
+
 var pbfPath = Argument(args, "--pbf");
 var outputPath = Argument(args, "--out");
 
 if (pbfPath is null || outputPath is null)
 {
-    Console.Error.WriteLine("usage: rp-import --pbf <region.osm.pbf> --out <graph.bin>");
+    Console.Error.WriteLine("usage:");
+    Console.Error.WriteLine("  rp-import --pbf <region.osm.pbf> --out <graph.bin> [--route-from lat,lon --route-to lat,lon]");
+    Console.Error.WriteLine("  rp-import --graph <graph.bin> [--route-from lat,lon --route-to lat,lon]");
     Console.Error.WriteLine();
     Console.Error.WriteLine("Собирает граф дорог из OSM PBF и печатает статистику качества данных.");
     return 2;
@@ -27,12 +47,20 @@ if (!File.Exists(pbfPath))
 }
 
 var stopwatch = Stopwatch.StartNew();
-Console.WriteLine($"чтение {pbfPath}");
+Console.WriteLine($"чтение {pbfPath} (проход 1: пути)");
 
-var extract = OsmPbfReader.Read(pbfPath);
+var extract = OsmPbfReader.ReadWays(pbfPath);
 Console.WriteLine(
-    $"PBF: узлов {extract.NodeRecords}, путей {extract.WayRecords} (дорог {extract.Ways.Count}), " +
-    $"светофоров {extract.Signals.Count} — {stopwatch.ElapsedMilliseconds} мс");
+    $"пути: дорог {extract.Ways.Count} из {extract.WayRecords} (не-дорог {extract.SkippedWays}), " +
+    $"узлов требуется {extract.NeededNodes.Count} — {stopwatch.ElapsedMilliseconds} мс");
+
+Console.WriteLine($"проход 2: узлы ({extract.NeededNodes.Count} нужных)");
+var nodes = OsmPbfReader.ReadNodes(pbfPath, extract.NeededNodes);
+extract.Nodes = nodes.Nodes;
+extract.Signals = nodes.Signals;
+Console.WriteLine(
+    $"узлы: прочитано {nodes.NodeRecords}, в памяти {extract.Nodes.Count}, светофоров {extract.Signals.Count} — " +
+    $"{stopwatch.ElapsedMilliseconds} мс");
 
 var (graph, stats) = GraphBuilder.Build(extract);
 Console.WriteLine(

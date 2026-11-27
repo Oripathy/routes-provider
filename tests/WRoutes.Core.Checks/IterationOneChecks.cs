@@ -117,18 +117,24 @@ public static class GraphChecks
         extract.Nodes[3] = GeoPoint.Create(56.002, 92.000);
         extract.Nodes[4] = GeoPoint.Create(56.003, 92.000);
 
-        extract.Ways.Add(new OsmWay(10, new long[] { 1, 2, 3 }, new Dictionary<string, string>
-        {
-            ["highway"] = "residential",
-            ["maxheight"] = "3.2",
-        }));
-
-        extract.Ways.Add(new OsmWay(11, new long[] { 3, 4 }, new Dictionary<string, string>
-        {
-            ["highway"] = "residential",
-        }));
+        extract.Ways.Add(Way(10, new long[] { 1, 2, 3 }, maxHeight: 3.2));
+        extract.Ways.Add(Way(11, new long[] { 3, 4 }));
 
         return extract;
+    }
+
+    private static RoadWay Way(long id, long[] refs, double? maxHeight = null)
+    {
+        var attributes = new WayAttributes(
+            RoadClass.Residential,
+            Lanes: 1,
+            Kph.Create(60),
+            maxHeight is null ? null : Meters.Create(maxHeight.Value),
+            MaxWeight: null,
+            EdgeFlags.None,
+            OnewayMode.Bidirectional);
+
+        return new RoadWay(id, refs, attributes);
     }
 }
 
@@ -137,8 +143,7 @@ public static class PbfChecks
 {
     public static void ReadsNodesWaysAndSignals()
     {
-        var directory = Path.Combine(Path.GetTempPath(), "wroutes-checks");
-        Directory.CreateDirectory(directory);
+        var directory = CheckTemp.Directory();
         try
         {
             var path = PbfFixture.Write(
@@ -156,7 +161,12 @@ public static class PbfChecks
                     new PbfFixture.Way(11, new long[] { 3, 4 }, new Dictionary<string, string> { ["highway"] = "service", ["oneway"] = "yes" }),
                 });
 
-            var extract = OsmPbfReader.Read(path);
+            var ways = OsmPbfReader.ReadWays(path);
+            var nodes = OsmPbfReader.ReadNodes(path, ways.NeededNodes);
+            ways.Nodes = nodes.Nodes;
+            ways.Signals = nodes.Signals;
+
+            var extract = ways;
 
             Check.Equal(4, extract.Nodes.Count);
             Check.Equal(2, extract.Ways.Count);
@@ -181,8 +191,7 @@ public static class StorageChecks
 {
     public static void RoundTripsGraph()
     {
-        var directory = Path.Combine(Path.GetTempPath(), "wroutes-checks");
-        Directory.CreateDirectory(directory);
+        var directory = CheckTemp.Directory();
         var path = Path.Combine(directory, $"graph-{Guid.NewGuid():N}.bin");
 
         try
@@ -218,13 +227,17 @@ public static class StorageChecks
         var extract = new OsmExtract();
         extract.Nodes[1] = GeoPoint.Create(56.000, 92.000);
         extract.Nodes[2] = GeoPoint.Create(56.001, 92.000);
-        extract.Ways.Add(new OsmWay(10, new long[] { 1, 2 }, new Dictionary<string, string>
-        {
-            ["highway"] = "primary",
-            ["maxheight"] = "3.5",
-            ["maxweight"] = "20",
-            ["lanes"] = "2",
-        }));
+        extract.Ways.Add(new RoadWay(
+            10,
+            new long[] { 1, 2 },
+            new WayAttributes(
+                RoadClass.Primary,
+                Lanes: 2,
+                Kph.Create(90),
+                Meters.Create(3.5),
+                MaxWeight: 20,
+                EdgeFlags.None,
+                OnewayMode.Bidirectional)));
 
         return extract;
     }

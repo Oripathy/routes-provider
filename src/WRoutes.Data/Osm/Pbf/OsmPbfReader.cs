@@ -6,18 +6,32 @@ using WRoutes.Core.Units;
 namespace WRoutes.Data.Osm.Pbf;
 
 /// <summary>
-/// Минимальный читатель OSM PBF: блоки, примитивы, dense nodes и пути.
-/// Поддерживает несжатые и zlib-блоки; остальные сжатия (lzma, zstd) отклоняет.
+/// Минимальный читатель OSM PBF. Работает в два прохода: первый читает только пути
+/// (и запоминает нужные узлы), второй — только эти узлы. Так большой регион не требует
+/// держать в памяти все узлы файла.
 /// </summary>
 public static class OsmPbfReader
 {
     private const int MaxBlockSize = 64 * 1024 * 1024;
 
-    /// <summary>Читает файл целиком в промежуточную структуру.</summary>
-    public static OsmExtract Read(string path)
+    /// <summary>Первый проход: дороги и идентификаторы узлов, на которые они ссылаются.</summary>
+    public static OsmExtract ReadWays(string path)
     {
         var extract = new OsmExtract();
+        ReadBlocks(path, extract, readWays: true, readNodes: false, nodeFilter: null);
+        return extract;
+    }
 
+    /// <summary>Второй проход: координаты только нужных узлов и светофоры среди них.</summary>
+    public static OsmExtract ReadNodes(string path, HashSet<long> needed)
+    {
+        var extract = new OsmExtract();
+        ReadBlocks(path, extract, readWays: false, readNodes: true, nodeFilter: needed);
+        return extract;
+    }
+
+    private static void ReadBlocks(string path, OsmExtract extract, bool readWays, bool readNodes, HashSet<long>? nodeFilter)
+    {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20);
         var lengthBytes = new byte[4];
 
@@ -44,10 +58,8 @@ public static class OsmPbfReader
                 continue;
             }
 
-            ParsePrimitiveBlock(DecompressBlob(blob), extract);
+            ParsePrimitiveBlock(DecompressBlob(blob), extract, readWays, readNodes, nodeFilter);
         }
-
-        return extract;
     }
 
     private static (string Type, int DataSize) ParseBlobHeader(ReadOnlySpan<byte> header)
@@ -123,7 +135,12 @@ public static class OsmPbfReader
         return output.ToArray();
     }
 
-    private static void ParsePrimitiveBlock(ReadOnlySpan<byte> block, OsmExtract extract)
+    private static void ParsePrimitiveBlock(
+        ReadOnlySpan<byte> block,
+        OsmExtract extract,
+        bool readWays,
+        bool readNodes,
+        HashSet<long>? nodeFilter)
     {
         var strings = ReadStringTable(block);
         long granularity = 100;
@@ -145,7 +162,16 @@ public static class OsmPbfReader
                     lonOffset = reader.ReadSInt64();
                     break;
                 case 2:
-                    ParseGroup(reader.ReadLengthDelimited(), strings, extract, granularity, latOffset, lonOffset);
+                    ParseGroup(
+                        reader.ReadLengthDelimited(),
+                        strings,
+                        extract,
+                        granularity,
+                        latOffset,
+                        lonOffset,
+                        readWays,
+                        readNodes,
+                        nodeFilter);
                     break;
                 default:
                     reader.Skip(wire);
@@ -190,20 +216,23 @@ public static class OsmPbfReader
         OsmExtract extract,
         long granularity,
         long latOffset,
-        long lonOffset)
+        long lonOffset,
+        bool readWays,
+        bool readNodes,
+        HashSet<long>? nodeFilter)
     {
         var reader = new ProtoReader(group);
         while (reader.TryReadTag(out var field, out var wire))
         {
             switch (field)
             {
-                case 1:
-                    ParseNode(reader.ReadLengthDelimited(), strings, extract, granularity, latOffset, lonOffset);
+                case 1 when readNodes:
+                    ParseNode(reader.ReadLengthDelimited(), strings, extract, granularity, latOffset, lonOffset, nodeFilter);
                     break;
-                case 2:
-                    ParseDenseNodes(reader.ReadLengthDelimited(), strings, extract, granularity, latOffset, lonOffset);
+                case 2 when readNodes:
+                    ParseDenseNodes(reader.ReadLengthDelimited(), strings, extract, granularity, latOffset, lonOffset, nodeFilter);
                     break;
-                case 3:
+                case 3 when readWays:
                     ParseWay(reader.ReadLengthDelimited(), strings, extract);
                     break;
                 default:
@@ -219,7 +248,8 @@ public static class OsmPbfReader
         OsmExtract extract,
         long granularity,
         long latOffset,
-        long lonOffset)
+        long lonOffset,
+        HashSet<long>? nodeFilter)
     {
         long id = 0;
         long lat = 0;
@@ -253,7 +283,19 @@ public static class OsmPbfReader
             }
         }
 
-        AddNode(extract, id, lat, lon, granularity, latOffset, lonOffset, keys, values, strings);
+        extract.NodeRecords++;
+        if (nodeFilter is not null && !nodeFilter.Contains(id))
+        {
+            return;
+        }
+
+        extract.Nodes[id] = ToGeoPoint(lat, lon, granularity, latOffset, lonOffset);
+
+        var tags = ReadTags(strings, keys, values);
+        if (tags.TryGetValue("highway", out var highway) && highway == "traffic_signals")
+        {
+            extract.Signals.Add(id);
+        }
     }
 
     private static void ParseDenseNodes(
@@ -262,7 +304,8 @@ public static class OsmPbfReader
         OsmExtract extract,
         long granularity,
         long latOffset,
-        long lonOffset)
+        long lonOffset,
+        HashSet<long>? nodeFilter)
     {
         long[] ids = Array.Empty<long>();
         long[] lats = Array.Empty<long>();
@@ -307,9 +350,6 @@ public static class OsmPbfReader
             id += ids[i];
             lat += lats[i];
             lon += lons[i];
-
-            var position = ToGeoPoint(lat, lon, granularity, latOffset, lonOffset);
-            extract.Nodes[id] = position;
             extract.NodeRecords++;
 
             var isSignal = false;
@@ -335,6 +375,12 @@ public static class OsmPbfReader
                 kv++;
             }
 
+            if (nodeFilter is not null && !nodeFilter.Contains(id))
+            {
+                continue;
+            }
+
+            extract.Nodes[id] = ToGeoPoint(lat, lon, granularity, latOffset, lonOffset);
             if (isSignal)
             {
                 extract.Signals.Add(id);
@@ -372,6 +418,15 @@ public static class OsmPbfReader
             }
         }
 
+        extract.WayRecords++;
+        var tags = ReadTags(strings, keys, values);
+        var attributes = TagMapping.ParseRoadWay(tags);
+        if (attributes is null)
+        {
+            extract.SkippedWays++;
+            return;
+        }
+
         // Ссылки в пути хранятся как разности: разворачиваем в абсолютные идентификаторы.
         var refs = new long[refDeltas.Length];
         long accumulated = 0;
@@ -379,44 +434,10 @@ public static class OsmPbfReader
         {
             accumulated += refDeltas[i];
             refs[i] = accumulated;
+            extract.NeededNodes.Add(accumulated);
         }
 
-        extract.WayRecords++;
-        var tags = ReadTags(strings, keys, values);
-        if (tags.Count == 0)
-        {
-            return;
-        }
-
-        if (!tags.ContainsKey("highway"))
-        {
-            extract.SkippedWays++;
-            return;
-        }
-
-        extract.Ways.Add(new OsmWay(id, refs, tags));
-    }
-
-    private static void AddNode(
-        OsmExtract extract,
-        long id,
-        long lat,
-        long lon,
-        long granularity,
-        long latOffset,
-        long lonOffset,
-        ReadOnlySpan<byte> keys,
-        ReadOnlySpan<byte> values,
-        string[] strings)
-    {
-        extract.Nodes[id] = ToGeoPoint(lat, lon, granularity, latOffset, lonOffset);
-        extract.NodeRecords++;
-
-        var tagArray = ReadTags(strings, keys, values);
-        if (tagArray.TryGetValue("highway", out var highway) && highway == "traffic_signals")
-        {
-            extract.Signals.Add(id);
-        }
+        extract.Ways.Add(new RoadWay(id, refs, attributes.Value));
     }
 
     private static Dictionary<string, string> ReadTags(string[] strings, ReadOnlySpan<byte> keys, ReadOnlySpan<byte> values)

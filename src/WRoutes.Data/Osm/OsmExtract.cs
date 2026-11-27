@@ -3,38 +3,51 @@ using WRoutes.Core.Units;
 
 namespace WRoutes.Data.Osm;
 
-/// <summary>Путь OSM, прошедший фильтр по тегу <c>highway</c>.</summary>
-public sealed class OsmWay
+/// <summary>Разобранные атрибуты дороги: то, что нужно графу, и ничего лишнего.</summary>
+public readonly record struct WayAttributes(
+    RoadClass Class,
+    byte Lanes,
+    Kph Speed,
+    Meters? MaxHeight,
+    double? MaxWeight,
+    EdgeFlags Flags,
+    OnewayMode Oneway);
+
+/// <summary>Дорога OSM с заранее разобранными тегами.</summary>
+public sealed class RoadWay
 {
-    public OsmWay(long id, long[] refs, Dictionary<string, string> tags)
+    public RoadWay(long id, long[] refs, WayAttributes attributes)
     {
         Id = id;
         Refs = refs;
-        Tags = tags;
+        Attributes = attributes;
     }
 
     public long Id { get; }
 
     public long[] Refs { get; }
 
-    public Dictionary<string, string> Tags { get; }
+    public WayAttributes Attributes { get; }
 }
 
-/// <summary>Всё, что нужно для сборки графа, прочитанное из PBF.</summary>
+/// <summary>
+/// Результат прохода чтения. Первый проход заполняет <see cref="Ways"/> и
+/// <see cref="NeededNodes"/>, второй — <see cref="Nodes"/> и <see cref="Signals"/>.
+/// </summary>
 public sealed class OsmExtract
 {
-    public Dictionary<long, GeoPoint> Nodes { get; } = new();
+    public List<RoadWay> Ways { get; } = new();
 
-    public HashSet<long> Signals { get; } = new();
+    public Dictionary<long, GeoPoint> Nodes { get; set; } = new();
 
-    public List<OsmWay> Ways { get; } = new();
+    public HashSet<long> Signals { get; set; } = new();
+
+    /// <summary>Узлы, на которые ссылаются пути: второй проход читает только их.</summary>
+    public HashSet<long> NeededNodes { get; } = new();
 
     public long NodeRecords { get; set; }
 
     public long WayRecords { get; set; }
 
     public long SkippedWays { get; set; }
-
-    /// <summary>Число узлов в OSM, встреченных в путях: показывает плотность данных.</summary>
-    public int SampledNodes => Nodes.Count;
 }

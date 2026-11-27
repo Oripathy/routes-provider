@@ -183,6 +183,27 @@ public static class TagMapping
     public static bool IsTrafficSignal(IReadOnlyDictionary<string, string> tags) =>
         tags.TryGetValue("highway", out var highway) && highway == "traffic_signals";
 
+    /// <summary>
+    /// Разбирает теги дороги в компактные атрибуты. Не-дороги возвращают <c>null</c>:
+    /// пешеходные, велосипедные и служебные пути в граф не входят.
+    /// </summary>
+    public static WayAttributes? ParseRoadWay(IReadOnlyDictionary<string, string> tags)
+    {
+        if (!TryRoadClass(tags, out var roadClass))
+        {
+            return null;
+        }
+
+        var lanes = ParseLanes(tags.GetValueOrDefault("lanes"), RoadDefaults.Lanes(roadClass));
+        var speed = ResolveSpeed(tags.GetValueOrDefault("maxspeed"), roadClass);
+        var maxHeight = ParseMaxHeight(tags.GetValueOrDefault("maxheight"));
+        var maxWeight = ParseMaxWeight(tags.GetValueOrDefault("maxweight"));
+        var flags = ParseFlags(tags);
+        var oneway = ParseOneway(tags);
+
+        return new WayAttributes(roadClass, lanes, speed, maxHeight, maxWeight, flags, oneway);
+    }
+
     private static bool IsTruthy(string value) =>
         value.Trim().ToLowerInvariant() is "yes" or "true" or "1";
 
