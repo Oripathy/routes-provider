@@ -1,5 +1,10 @@
 using System.Diagnostics;
+using System.Globalization;
+using WRoutes.Core;
 using WRoutes.Core.Domain;
+using WRoutes.Core.Routing;
+using WRoutes.Core.Scenarios;
+using WRoutes.Core.Units;
 using WRoutes.Data.Osm;
 using WRoutes.Data.Osm.Pbf;
 using WRoutes.Data.Storage;
@@ -38,20 +43,20 @@ var byClass = new Dictionary<RoadClass, int>();
 var withHeight = 0;
 var tunnels = 0;
 var bridges = 0;
-var signals = 0;
 
-for (var i = 0; i < graph.NodeCount; i++)
-{
-    if (graph.Node(new NodeId(i)).Signals > 0)
-    {
-        signals++;
-    }
-}
+var signalsOnEdges = 0;
+var signalEdges = 0;
 
 for (var i = 0; i < graph.EdgeCount; i++)
 {
     var edge = graph.Edge(new EdgeId(i));
     byClass[edge.Class] = byClass.GetValueOrDefault(edge.Class) + 1;
+    if (edge.Signals > 0)
+    {
+        signalEdges++;
+        signalsOnEdges += edge.Signals;
+    }
+
     if (edge.MaxHeight is not null)
     {
         withHeight++;
@@ -68,7 +73,7 @@ for (var i = 0; i < graph.EdgeCount; i++)
     }
 }
 
-Console.WriteLine($"светофоров в графе: {signals}");
+Console.WriteLine($"светофоров на участках: {signalsOnEdges} (на {signalEdges} рёбрах)");
 Console.WriteLine($"рёбер с ограничением высоты: {withHeight} ({Share(withHeight, graph.EdgeCount)}), тоннелей: {tunnels}, мостов: {bridges}");
 
 foreach (var pair in byClass.OrderByDescending(p => p.Value))
@@ -79,7 +84,46 @@ foreach (var pair in byClass.OrderByDescending(p => p.Value))
 GraphStore.Save(graph, outputPath);
 var sizeMb = new FileInfo(outputPath).Length / (1024.0 * 1024.0);
 Console.WriteLine($"сохранено {outputPath}: {sizeMb:0.0} МБ за {stopwatch.ElapsedMilliseconds} мс");
+
+var routeFrom = Argument(args, "--route-from");
+var routeTo = Argument(args, "--route-to");
+if (routeFrom is not null && routeTo is not null)
+{
+    PrintRoute(graph, ParsePoint(routeFrom), ParsePoint(routeTo));
+}
+
 return 0;
+
+static void PrintRoute(RoadGraph graph, GeoPoint from, GeoPoint to)
+{
+    var scenario = new Scenario(new Vehicle(Meters.Create(3.0), Meters.Create(2.5), 10, Kph.Create(60)));
+    var start = PathFinder.NearestNode(graph, from);
+    var end = PathFinder.NearestNode(graph, to);
+    var route = PathFinder.Shortest(graph, scenario, new CostModel(), start, end);
+
+    if (route is null)
+    {
+        Console.WriteLine("проверочный маршрут: пути нет");
+        return;
+    }
+
+    Console.WriteLine(
+        $"проверочный маршрут: {route.Distance.Kilometers:0.0} км, " +
+        $"{route.Time.Minutes:0.0} мин, участков {route.EdgeCount}");
+}
+
+static GeoPoint ParsePoint(string value)
+{
+    var parts = value.Split(',');
+    if (parts.Length != 2
+        || !double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var lat)
+        || !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var lon))
+    {
+        throw new CoreException(ErrorCode.InvalidScenario, $"точка должна быть в формате «широта,долгота»: {value}");
+    }
+
+    return GeoPoint.Create(lat, lon);
+}
 
 static string? Argument(string[] values, string name)
 {

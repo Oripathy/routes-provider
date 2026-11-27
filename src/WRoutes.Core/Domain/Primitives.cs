@@ -44,6 +44,7 @@ public readonly record struct Edge(
     Meters Length,
     Kph SpeedLimit,
     byte Lanes,
+    byte Signals,
     VehiclesPerHour Capacity,
     Meters? MaxHeight,
     double? MaxWeight,

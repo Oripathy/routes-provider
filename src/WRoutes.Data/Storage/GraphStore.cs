@@ -11,7 +11,7 @@ namespace WRoutes.Data.Storage;
 public static class GraphStore
 {
     /// <summary>Текущая версия формата. Меняется при изменении DTO.</summary>
-    public const int CurrentVersion = 1;
+    public const int CurrentVersion = 2;
 
     private static readonly byte[] Magic = "WRG1"u8.ToArray();
 
@@ -89,6 +89,7 @@ public static class GraphStore
                 Length = edge.Length.Value,
                 Speed = edge.SpeedLimit.Value,
                 Lanes = edge.Lanes,
+                Signals = edge.Signals,
                 Capacity = edge.Capacity.Value,
                 MaxHeight = edge.MaxHeight?.Value,
                 MaxWeight = edge.MaxWeight,
@@ -130,6 +131,7 @@ public static class GraphStore
                 Meters.Create(edge.Length),
                 Kph.Create(edge.Speed),
                 edge.Lanes,
+                edge.Signals,
                 VehiclesPerHour.Create(edge.Capacity),
                 edge.MaxHeight is null ? null : Meters.Create(edge.MaxHeight.Value),
                 edge.MaxWeight,
@@ -180,6 +182,8 @@ public static class GraphStore
 
         public byte Lanes { get; set; }
 
+        public byte Signals { get; set; }
+
         public int Capacity { get; set; }
 
         public double? MaxHeight { get; set; }
@@ -195,3 +199,4 @@ public static class GraphStore
         public int GeometryCount { get; set; }
     }
 }
+

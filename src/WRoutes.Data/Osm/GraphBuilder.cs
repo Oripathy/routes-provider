@@ -69,7 +69,9 @@ public static class GraphBuilder
                 var from = NodeFor(builder, nodeMap, extract, refs[segmentStart]);
                 var to = NodeFor(builder, nodeMap, extract, refs[i]);
 
-                Emit(builder, from, to, length, speed, lanes, capacity, maxHeight, maxWeight, roadClass, flags, oneway, segment);
+                var signals = CountSignals(extract, refs, segmentStart, i);
+
+                Emit(builder, from, to, length, speed, lanes, signals, capacity, maxHeight, maxWeight, roadClass, flags, oneway, segment);
                 totalLengthMeters += length.Value;
                 used = true;
             }
@@ -98,6 +100,7 @@ public static class GraphBuilder
         Meters length,
         Kph speed,
         byte lanes,
+        byte signals,
         VehiclesPerHour capacity,
         Meters? maxHeight,
         double? maxWeight,
@@ -110,15 +113,35 @@ public static class GraphBuilder
 
         if (oneway != OnewayMode.Backward)
         {
-            builder.AddEdge(from, to, length, speed, lanes, capacity, maxHeight, maxWeight, roadClass, flags, forward);
+            builder.AddEdge(from, to, length, speed, lanes, signals, capacity, maxHeight, maxWeight, roadClass, flags, forward);
         }
 
         if (oneway != OnewayMode.Forward)
         {
             var backward = (GeoPoint[])forward.Clone();
             Array.Reverse(backward);
-            builder.AddEdge(to, from, length, speed, lanes, capacity, maxHeight, maxWeight, roadClass, flags, backward);
+            builder.AddEdge(to, from, length, speed, lanes, signals, capacity, maxHeight, maxWeight, roadClass, flags, backward);
         }
+    }
+
+    /// <summary>Светофоры на участке: узлы между началом и концом отрезка.</summary>
+    private static byte CountSignals(OsmExtract extract, List<long> refs, int start, int end)
+    {
+        if (extract.Signals.Count == 0)
+        {
+            return 0;
+        }
+
+        var count = 0;
+        for (var i = start; i <= end; i++)
+        {
+            if (extract.Signals.Contains(refs[i]))
+            {
+                count++;
+            }
+        }
+
+        return (byte)Math.Min(count, byte.MaxValue);
     }
 
     private static NodeId NodeFor(

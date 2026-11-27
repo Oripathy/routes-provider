@@ -22,6 +22,26 @@ var checks = new (string Name, Action Body)[]
 
     ("PBF: узлы, пути и светофоры", PbfChecks.ReadsNodesWaysAndSignals),
     ("Хранилище: сохранение и загрузка", StorageChecks.RoundTripsGraph),
+
+    ("Время ребра: скорость, светофоры, загрузка", CostChecks.ComputesEdgeTime),
+    ("Время ребра: загруженность замедляет", CostChecks.SlowsDownUnderLoad),
+    ("Штрафы за поворот", CostChecks.AppliesTurnPenalties),
+    ("Время ребра: скорость машины ограничивает", CostChecks.RespectsVehicleSpeed),
+
+    ("Проходимость: высота с запасом", PassabilityChecks.BlocksByHeightWithClearance),
+    ("Проходимость: масса и перекрытие", PassabilityChecks.BlocksByWeightAndDestroy),
+    ("Проходимость: переопределение ёмкости", PassabilityChecks.AppliesCapacityOverride),
+    ("Сценарий: проверка входных данных", PassabilityChecks.RejectsInvalidScenario),
+
+    ("Маршрут: кратчайший путь", RouteChecks.FindsShortestRoute),
+    ("Маршрут: объезд низкого моста", RouteChecks.DetoursAroundLowBridge),
+    ("Маршрут: объезд перекрытия", RouteChecks.DetoursAroundBlockedEdge),
+    ("Маршрут: A* совпадает с Дейкстрой", RouteChecks.AStarMatchesDijkstra),
+    ("Маршрут: альтернативы без дублей", RouteChecks.ReturnsAlternatives),
+    ("Маршрут: нет пути — пустой ответ", RouteChecks.ReturnsNothingWhenUnreachable),
+    ("Маршрут: ближайший узел к точке", RouteChecks.FindsNearestNode),
+
+    ("Граф: светофор на промежуточном узле", SignalChecks.CountsIntermediateTrafficSignal),
 };
 
 var failed = 0;
