@@ -46,12 +46,15 @@ public partial class MainWindow : Window
     private double[]? _minY;
     private double[]? _maxX;
     private double[]? _maxY;
+    private bool _fitPending;
+    private Route? _lastRoute;
+    private System.Windows.Threading.DispatcherTimer? _viewportTimer;
 
     public MainWindow()
     {
         InitializeComponent();
 
-        var map = new Map();
+        var map = new Map { BackColor = Color.FromArgb(255, 28, 28, 30) };
         _roadsLayer = new MemoryLayer { Name = "Дороги" };
         _blockedLayer = new MemoryLayer { Name = "Перекрытия" };
         _routeLayer = new MemoryLayer { Name = "Маршрут" };
@@ -66,11 +69,108 @@ public partial class MainWindow : Window
         MapControl.PreviewMouseLeftButtonDown += (_, e) => _pressPoint = e.GetPosition(MapControl);
         MapControl.PreviewMouseLeftButtonUp += OnMapClick;
 
+        // До раскладки окна вьюпорт равен 0×0, и подгонка под граф не срабатывает.
+        MapControl.Loaded += (_, _) => FitIfPending();
+        MapControl.SizeChanged += (_, _) => FitIfPending();
+        MapControl.Map.Navigator.ViewportChanged += (_, _) => ScheduleViewportRedraw();
+
         var cli = Environment.GetCommandLineArgs();
         if (cli.Length > 1 && File.Exists(cli[1]))
         {
             LoadGraphFile(cli[1]);
+            ApplyDemoRoute(cli);
         }
+    }
+
+    /// <summary>Демонстрационный маршрут из аргументов: graph.bin --route lat,lon lat,lon.</summary>
+    private void ApplyDemoRoute(string[] cli)
+    {
+        var index = Array.IndexOf(cli, "--route");
+        if (_graph is null || index < 0 || index + 2 >= cli.Length)
+        {
+            return;
+        }
+
+        if (!TryParse(cli[index + 1], out var from) || !TryParse(cli[index + 2], out var to))
+        {
+            return;
+        }
+
+        // Окно ещё не разложено: считаем после первой раскладки, иначе зум не сработает.
+        Dispatcher.BeginInvoke(
+            System.Windows.Threading.DispatcherPriority.Loaded,
+            new Action(() =>
+            {
+                if (_graph is null)
+                {
+                    return;
+                }
+
+                _from = PathFinder.NearestNode(_graph, from);
+                _to = PathFinder.NearestNode(_graph, to);
+                DrawMarkers();
+                ComputeRoute();
+
+                if (_lastRoute is { } route)
+                {
+                    FitToRoute(route);
+                }
+                else
+                {
+                    FitToGraph();
+                }
+            }));
+    }
+
+    /// <summary>Показывает маршрут целиком: на масштабе округа линия в 4 км не видна.</summary>
+    private void FitToRoute(Route route)
+    {
+        if (_graph is null || route.EdgeCount == 0)
+        {
+            return;
+        }
+
+        var minX = double.MaxValue;
+        var minY = double.MaxValue;
+        var maxX = double.MinValue;
+        var maxY = double.MinValue;
+
+        foreach (var id in route.Edges)
+        {
+            foreach (var point in _graph.Geometry(_graph.Edge(id)))
+            {
+                var (x, y) = WorldMercator.FromGeo(point);
+                minX = Math.Min(minX, x);
+                minY = Math.Min(minY, y);
+                maxX = Math.Max(maxX, x);
+                maxY = Math.Max(maxY, y);
+            }
+        }
+
+        if (minX > maxX || minY > maxY)
+        {
+            return;
+        }
+
+        var padX = Math.Max((maxX - minX) * 0.2, 500);
+        var padY = Math.Max((maxY - minY) * 0.2, 500);
+        MapControl.Map.Navigator.ZoomToBox(new MRect(minX - padX, minY - padY, maxX + padX, maxY + padY));
+        Diag($"зум к маршруту: {minX:0},{minY:0}..{maxX:0},{maxY:0}");
+    }
+
+    private static bool TryParse(string value, out GeoPoint point)
+    {
+        point = default;
+        var parts = value.Split(',');
+        if (parts.Length != 2
+            || !double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var lat)
+            || !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var lon))
+        {
+            return false;
+        }
+
+        point = GeoPoint.Create(lat, lon);
+        return true;
     }
 
     private void OnLoadGraph(object sender, RoutedEventArgs e)
@@ -111,28 +211,119 @@ public partial class MainWindow : Window
         BuildEdgeBoxes();
         FitToGraph();
         Status($"Граф: {_graph.NodeCount} узлов, {_graph.EdgeCount} рёбер. Выберите точку А на карте.");
+        Diag($"загружен граф: рёбер {_graph.EdgeCount}, слоёв {MapControl.Map.Layers.Count}, " +
+             $"в roads {(_roadsLayer.Features as System.Collections.ICollection)?.Count}");
+    }
+
+    /// <summary>Диагностика запуска: пишет рядом с exe, потому что профиль пользователя недоступен.</summary>
+    private static void Diag(string message)
+    {
+        try
+        {
+            File.AppendAllText(
+                Path.Combine(AppContext.BaseDirectory, "diag.log"),
+                $"{DateTime.Now:O} {message}{Environment.NewLine}");
+        }
+        catch
+        {
+            // диагностика не должна ронять приложение
+        }
     }
 
     private void DrawRoads()
+    {
+        RedrawVisibleRoads();
+    }
+
+    private void ScheduleViewportRedraw()
     {
         if (_graph is null)
         {
             return;
         }
 
-        // На больших регионах рисовать каждое ребро отдельным объектом нельзя:
-        // группируем основные классы в мультилинии, детально рисуем только города.
-        var features = _graph.EdgeCount <= 50_000 ? DetailedRoads() : GroupedRoads();
-        _roadsLayer.Features = features;
-        _roadsLayer.DataHasChanged();
+        if (_viewportTimer is null)
+        {
+            _viewportTimer = new System.Windows.Threading.DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(300),
+            };
+            _viewportTimer.Tick += (_, _) =>
+            {
+                _viewportTimer?.Stop();
+                RedrawVisibleRoads();
+            };
+        }
+
+        _viewportTimer.Stop();
+        _viewportTimer.Start();
     }
 
-    private List<IFeature> DetailedRoads()
+    /// <summary>
+    /// Рисует только участки в видимой области: на регионе это тысячи рёбер вместо
+    /// четырёх миллионов, иначе зум в город занимал бы десятки секунд.
+    /// </summary>
+    private void RedrawVisibleRoads()
     {
-        var features = new List<IFeature>(_graph!.EdgeCount);
-        for (var i = 0; i < _graph.EdgeCount; i++)
+        if (_graph is null)
         {
-            var edge = _graph.Edge(new EdgeId(i));
+            return;
+        }
+
+        var extent = MapControl.Map.Navigator.Viewport.ToExtent();
+        if (extent.Width <= 0 || extent.Height <= 0)
+        {
+            return;
+        }
+
+        var selected = SelectVisibleEdges(extent);
+        var features = selected.Count <= 30_000 ? DetailedRoads(selected) : GroupedRoads(selected);
+
+        _roadsLayer.Features = features;
+        _roadsLayer.DataHasChanged();
+        Diag($"видимых рёбер {selected.Count}, объектов {features.Count}, res={MapControl.Map.Navigator.Viewport.Resolution:0}");
+    }
+
+    private List<int> SelectVisibleEdges(MRect extent)
+    {
+        const double margin = 400;
+        var result = new List<int>(4096);
+
+        for (var i = 0; i < _graph!.EdgeCount; i++)
+        {
+            if (_minX is null)
+            {
+                result.Add(i);
+                continue;
+            }
+
+            if (_maxX![i] < extent.MinX - margin || _minX[i] > extent.MaxX + margin
+                || _maxY![i] < extent.MinY - margin || _minY![i] > extent.MaxY + margin)
+            {
+                continue;
+            }
+
+            result.Add(i);
+        }
+
+        // Слишком много — оставляем только основные классы, иначе отрисовка не успевает.
+        if (result.Count > 150_000)
+        {
+            result = result.Where(i => IsMainClass(_graph!.Edge(new EdgeId(i)).Class)).ToList();
+        }
+
+        return result;
+    }
+
+    private static bool IsMainClass(RoadClass roadClass) => roadClass is
+        RoadClass.Motorway or RoadClass.Trunk or RoadClass.Primary or RoadClass.Secondary or RoadClass.Tertiary;
+
+    private List<IFeature> DetailedRoads(List<int> indices)
+    {
+        var features = new List<IFeature>(indices.Count);
+        foreach (var i in indices)
+        {
+            var edge = _graph!.Edge(new EdgeId(i));
             var line = ToLineString(_graph.Geometry(edge));
             if (line is null)
             {
@@ -152,8 +343,10 @@ public partial class MainWindow : Window
         return features;
     }
 
-    private List<IFeature> GroupedRoads()
+    private List<IFeature> GroupedRoads(List<int> indices)
     {
+        const int perClassCap = 12_000;
+
         var classes = new[]
         {
             RoadClass.Motorway,
@@ -166,16 +359,27 @@ public partial class MainWindow : Window
         var features = new List<IFeature>(classes.Length);
         foreach (var roadClass in classes)
         {
-            var lines = new List<LineString>();
-            for (var i = 0; i < _graph!.EdgeCount; i++)
+            var matching = new List<int>();
+            foreach (var i in indices)
             {
-                var edge = _graph.Edge(new EdgeId(i));
-                if (edge.Class != roadClass)
+                if (_graph!.Edge(new EdgeId(i)).Class == roadClass)
                 {
-                    continue;
+                    matching.Add(i);
                 }
+            }
 
-                var line = ToLineString(_graph.Geometry(edge));
+            if (matching.Count == 0)
+            {
+                continue;
+            }
+
+            // Прореживание: на масштабе региона достаточно каждого N-го участка,
+            // иначе десятки тысяч линий не успевают рисоваться.
+            var step = Math.Max(1, matching.Count / perClassCap);
+            var lines = new List<LineString>(Math.Min(matching.Count, perClassCap));
+            for (var k = 0; k < matching.Count; k += step)
+            {
+                var line = ToLineString(_graph!.Geometry(_graph.Edge(new EdgeId(matching[k]))));
                 if (line is not null)
                 {
                     lines.Add(line);
@@ -438,7 +642,10 @@ public partial class MainWindow : Window
 
         var scenario = BuildScenario();
         var cost = new CostModel { VehicleSpeed = Kph.Create(Parse(SpeedBox.Text, 60)) };
+        var watch = System.Diagnostics.Stopwatch.StartNew();
         var route = PathFinder.Shortest(_graph, scenario, cost, _from.Value, _to.Value);
+        _lastRoute = route;
+        Diag($"маршрут: {route?.EdgeCount ?? 0} участков за {watch.ElapsedMilliseconds} мс");
 
         if (route is null)
         {
@@ -454,9 +661,31 @@ public partial class MainWindow : Window
 
         DrawRoute(route);
         ShowRoute(route);
+        ShowAlternatives(scenario, cost);
+    }
 
-        var alternatives = PathFinder.Alternatives(_graph, scenario, cost, _from.Value, _to.Value, 3);
-        AlternativesList.ItemsSource = alternatives
+    /// <summary>
+    /// Альтернативы по Yen стоят одного поиска на каждый участок маршрута. На графе
+    /// в миллионы рёбер это минуты, поэтому считаем их только для небольших графов.
+    /// </summary>
+    private void ShowAlternatives(Scenario scenario, CostModel cost)
+    {
+        if (_graph is null || _from is null || _to is null)
+        {
+            return;
+        }
+
+        if (_graph.EdgeCount > 200_000)
+        {
+            AlternativesList.ItemsSource = new List<string>
+            {
+                "На графах такого размера альтернативы не считаются (слишком долго).",
+            };
+            return;
+        }
+
+        var routes = PathFinder.Alternatives(_graph, scenario, cost, _from.Value, _to.Value, 3);
+        AlternativesList.ItemsSource = routes
             .Select((item, index) =>
                 $"{index + 1}. {item.Distance.Kilometers:0.00} км · {item.Time.Minutes:0} мин · {item.EdgeCount} уч.")
             .ToList();
@@ -529,10 +758,25 @@ public partial class MainWindow : Window
         Status("Перекрытия сброшены.");
     }
 
+    private void FitIfPending()
+    {
+        if (_fitPending)
+        {
+            FitToGraph();
+        }
+    }
+
     private void FitToGraph()
     {
         if (_graph is null || _graph.NodeCount == 0)
         {
+            return;
+        }
+
+        if (MapControl.ActualWidth < 2 || MapControl.ActualHeight < 2)
+        {
+            _fitPending = true;
+            Diag("подгонка отложена: контрол ещё не разложен");
             return;
         }
 
@@ -551,6 +795,12 @@ public partial class MainWindow : Window
         }
 
         MapControl.Map.Navigator.ZoomToBox(new MRect(minX, minY, maxX, maxY));
+        _fitPending = false;
+
+        var viewport = MapControl.Map.Navigator.Viewport;
+        Diag($"bbox: {minX:0},{minY:0}..{maxX:0},{maxY:0}; " +
+             $"viewport: центр {viewport.CenterX:0},{viewport.CenterY:0} res={viewport.Resolution:0.###} " +
+             $"ширина {viewport.Width:0} высота {viewport.Height:0}");
     }
 
     private static LineString? ToLineString(ReadOnlySpan<GeoPoint> points)
