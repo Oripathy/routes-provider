@@ -15,6 +15,8 @@ public sealed record GraphBuildStats(
 /// <summary>Собирает дорожный граф из путей OSM: разрезает в узлах пересечений и на концах.</summary>
 public static class GraphBuilder
 {
+    /// <summary>Допуск упрощения геометрии, метры.</summary>
+    public const double SimplifyToleranceMeters = 3.0;
     public static (RoadGraph Graph, GraphBuildStats Stats) Build(OsmExtract extract)
     {
         var usage = CountNodeUsage(extract.Ways);
@@ -52,8 +54,11 @@ public static class GraphBuilder
                 }
 
                 var segmentStart = start;
-                var segment = points.GetRange(segmentStart, i - segmentStart + 1);
-                var length = Meters.Create(GeoMath.PathLengthMeters(segment.ToArray()));
+                var raw = points.GetRange(segmentStart, i - segmentStart + 1);
+                var length = Meters.Create(GeoMath.PathLengthMeters(raw.ToArray()));
+                // Геометрия хранится упрощённой: для рисования и поворотов хватает 2 м,
+                // а точек становится в разы меньше.
+                var segment = GeoMath.Simplify(raw, SimplifyToleranceMeters);
                 start = i;
 
                 if (length.Value <= 0)

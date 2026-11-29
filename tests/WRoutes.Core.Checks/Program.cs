@@ -61,6 +61,12 @@ var checks = new (string Name, Action Body)[]
     ("Экспорт: GeoJSON с линией и свойствами", ScenarioChecks.GeoJsonHasLineAndProperties),
     ("Экспорт: CSV вариантов", ScenarioChecks.CsvHasHeaderAndRows),
     ("Экспорт: CSV потоков", ScenarioChecks.FlowCsvListsEdges),
+
+    ("Геометрия: упрощение убирает прямые точки", PerformanceChecks.SimplifyDropsCollinearPoints),
+    ("Геометрия: углы сохраняются", PerformanceChecks.SimplifyKeepsCorners),
+    ("Геометрия: допуск соблюдается", PerformanceChecks.SimplifyRespectsTolerance),
+    ("Хранилище: координаты квантуются", PerformanceChecks.StorageQuantizesCoordinates),
+    ("Хранилище: геометрия сохраняется", PerformanceChecks.StorageRoundTripsGeometryCount),
 };
 
 var failed = 0;

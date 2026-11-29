@@ -14,8 +14,16 @@ if (graphPath is not null)
 {
     var loadWatch = Stopwatch.StartNew();
     var loaded = GraphStore.Load(graphPath);
+    var geometryPoints = 0L;
+    for (var i = 0; i < loaded.EdgeCount; i++)
+    {
+        geometryPoints += loaded.Edge(new EdgeId(i)).GeometryPointCount;
+    }
+
+    var fileMb = new FileInfo(graphPath).Length / (1024.0 * 1024.0);
     Console.WriteLine(
-        $"граф загружен: узлов {loaded.NodeCount}, рёбер {loaded.EdgeCount} за {loadWatch.ElapsedMilliseconds} мс");
+        $"граф загружен: узлов {loaded.NodeCount}, рёбер {loaded.EdgeCount}, точек геометрии {geometryPoints}, " +
+        $"файл {fileMb:0.0} МБ за {loadWatch.ElapsedMilliseconds} мс");
 
     var loadFrom = Argument(args, "--route-from");
     var loadTo = Argument(args, "--route-to");

@@ -1,4 +1,6 @@
+using System.Buffers.Binary;
 using System.IO.Compression;
+using System.Runtime.InteropServices;
 using System.Text;
 using WRoutes.Core;
 using WRoutes.Core.Domain;
@@ -7,72 +9,147 @@ using WRoutes.Core.Units;
 namespace WRoutes.Data.Storage;
 
 /// <summary>
-/// Сохранение и загрузка графа. Формат потоковый: заголовок, затем Brotli и двоичные
-/// массивы. Никаких промежуточных строк и DTO — граф на миллионы рёбер не должен
-/// требовать лишней памяти.
+/// Сохранение и загрузка графа. Формат версии 5 — колоночный: одинаковые поля лежат рядом,
+/// поэтому Brotli сжимает их в разы лучше, чем перемешанные записи. Координаты квантуются
+/// до 1e-7 градуса, геометрия ребра пишется первой точкой и дельтами в zigzag-varint.
 /// </summary>
 public static class GraphStore
 {
     /// <summary>Текущая версия формата. Меняется при изменении структуры файла.</summary>
-    public const int CurrentVersion = 3;
+    public const int CurrentVersion = 5;
+
+    /// <summary>Доля градуса на единицу координаты: 1e-6 ≈ 11 см.</summary>
+    private const double CoordinateScale = 1e6;
 
     private static readonly byte[] Magic = "WRG1"u8.ToArray();
 
     public static void Save(RoadGraph graph, string path)
     {
+        var payload = BuildPayload(graph);
+
         using var file = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20);
         file.Write(Magic);
         file.Write(BitConverter.GetBytes(CurrentVersion));
 
-        using var compressor = new BrotliStream(file, CompressionLevel.Fastest, leaveOpen: true);
-        using var writer = new BinaryWriter(compressor, Encoding.UTF8, leaveOpen: true);
+        using var compressor = new BrotliStream(file, CompressionLevelFor(Environment.GetEnvironmentVariable("WR_GRAPH_COMPRESSION")), leaveOpen: true);
+        compressor.Write(payload);
+    }
 
-        writer.Write(graph.NodeCount);
-        writer.Write(graph.EdgeCount);
+    private static byte[] BuildPayload(RoadGraph graph)
+    {
+        var nodeCount = graph.NodeCount;
+        var edgeCount = graph.EdgeCount;
+        var geometryCount = 0;
+        for (var i = 0; i < edgeCount; i++)
+        {
+            geometryCount += graph.Edge(new EdgeId(i)).GeometryPointCount;
+        }
 
-        for (var i = 0; i < graph.NodeCount; i++)
+        using var output = new MemoryStream(1 << 20);
+        using var writer = new BinaryWriter(output, Encoding.UTF8, leaveOpen: true);
+
+        writer.Write(nodeCount);
+        writer.Write(edgeCount);
+        writer.Write(geometryCount);
+
+        var lat = new int[nodeCount];
+        var lon = new int[nodeCount];
+        var signals = new byte[nodeCount];
+        for (var i = 0; i < nodeCount; i++)
         {
             var node = graph.Node(new NodeId(i));
-            writer.Write(node.Position.Lat);
-            writer.Write(node.Position.Lon);
-            writer.Write(node.Signals);
+            lat[i] = Quantize(node.Position.Lat);
+            lon[i] = Quantize(node.Position.Lon);
+            signals[i] = node.Signals;
         }
 
-        var geometryCount = 0;
-        for (var i = 0; i < graph.EdgeCount; i++)
+        WriteIntColumn(writer, lat);
+        WriteIntColumn(writer, lon);
+        writer.Write(signals);
+
+        var from = new int[edgeCount];
+        var to = new int[edgeCount];
+        var length = new float[edgeCount];
+        var speed = new byte[edgeCount];
+        var lanes = new byte[edgeCount];
+        var edgeSignals = new byte[edgeCount];
+        var classes = new byte[edgeCount];
+        var flags = new byte[edgeCount];
+        var capacity = new ushort[edgeCount];
+        var height = new ushort[edgeCount];
+        var weight = new ushort[edgeCount];
+        var points = new ushort[edgeCount];
+
+        for (var i = 0; i < edgeCount; i++)
         {
             var edge = graph.Edge(new EdgeId(i));
-            writer.Write(edge.From.Value);
-            writer.Write(edge.To.Value);
-            writer.Write(edge.Length.Value);
-            writer.Write(edge.SpeedLimit.Value);
-            writer.Write(edge.Lanes);
-            writer.Write(edge.Signals);
-            writer.Write(edge.Capacity.Value);
-
-            writer.Write(edge.MaxHeight is not null);
-            writer.Write(edge.MaxHeight?.Value ?? 0);
-
-            writer.Write(edge.MaxWeight is not null);
-            writer.Write(edge.MaxWeight ?? 0);
-
-            writer.Write((byte)edge.Class);
-            writer.Write((int)edge.Flags);
-            writer.Write(edge.FirstGeometryPoint);
-            writer.Write(edge.GeometryPointCount);
-
-            geometryCount += edge.GeometryPointCount;
-        }
-
-        writer.Write(geometryCount);
-        for (var i = 0; i < graph.EdgeCount; i++)
-        {
-            foreach (var point in graph.Geometry(graph.Edge(new EdgeId(i))))
+            from[i] = edge.From.Value;
+            to[i] = edge.To.Value;
+            length[i] = (float)edge.Length.Value;
+            speed[i] = (byte)Math.Clamp(Math.Round(edge.SpeedLimit.Value), 1, 255);
+            lanes[i] = edge.Lanes;
+            edgeSignals[i] = edge.Signals;
+            classes[i] = (byte)edge.Class;
+            flags[i] = (byte)edge.Flags;
+            capacity[i] = (ushort)Math.Clamp(edge.Capacity.Value, 0, ushort.MaxValue);
+            height[i] = edge.MaxHeight is null ? (ushort)0 : (ushort)Math.Clamp(Math.Round(edge.MaxHeight.Value.Value * 10), 1, ushort.MaxValue);
+            weight[i] = edge.MaxWeight is null ? (ushort)0 : (ushort)Math.Clamp(Math.Round(edge.MaxWeight.Value * 10), 1, ushort.MaxValue);
+            points[i] = (ushort)edge.GeometryPointCount;
+            if (edge.GeometryPointCount > ushort.MaxValue)
             {
-                writer.Write(point.Lat);
-                writer.Write(point.Lon);
+                throw new CoreException(
+                    ErrorCode.InvalidScenario,
+                    $"ребро {i}: {edge.GeometryPointCount} точек геометрии не помещаются в формат");
             }
         }
+
+        WriteIntColumn(writer, from);
+        WriteIntColumn(writer, to);
+        WriteFloatColumn(writer, length);
+        writer.Write(speed);
+        writer.Write(lanes);
+        writer.Write(edgeSignals);
+        writer.Write(classes);
+        writer.Write(flags);
+        WriteUShortColumn(writer, capacity);
+        WriteUShortColumn(writer, height);
+        WriteUShortColumn(writer, weight);
+        WriteUShortColumn(writer, points);
+
+        // Геометрия: первая точка абсолютная, остальные — дельты в zigzag-varint.
+        using var geometryStream = new MemoryStream(1 << 20);
+        using var geometryWriter = new BinaryWriter(geometryStream, Encoding.UTF8, leaveOpen: true);
+
+        for (var i = 0; i < edgeCount; i++)
+        {
+            var edge = graph.Edge(new EdgeId(i));
+            var geometry = graph.Geometry(edge);
+            if (geometry.Length == 0)
+            {
+                continue;
+            }
+
+            var previousLat = Quantize(geometry[0].Lat);
+            var previousLon = Quantize(geometry[0].Lon);
+            geometryWriter.Write(previousLat);
+            geometryWriter.Write(previousLon);
+
+            for (var k = 1; k < geometry.Length; k++)
+            {
+                var currentLat = Quantize(geometry[k].Lat);
+                var currentLon = Quantize(geometry[k].Lon);
+                WriteZigZag(geometryWriter, currentLat - previousLat);
+                WriteZigZag(geometryWriter, currentLon - previousLon);
+                previousLat = currentLat;
+                previousLon = currentLon;
+            }
+        }
+
+        geometryWriter.Flush();
+        geometryStream.WriteTo(output);
+        writer.Flush();
+
+        return output.ToArray();
     }
 
     public static RoadGraph Load(string path)
@@ -96,128 +173,200 @@ public static class GraphStore
                 $"файл графа версии {version}, программа ожидает {CurrentVersion}: пересоберите граф из PBF");
         }
 
-        using var decompressor = new BrotliStream(file, CompressionMode.Decompress, leaveOpen: true);
-        using var reader = new BinaryReader(decompressor, Encoding.UTF8, leaveOpen: true);
-
-        var nodeCount = reader.ReadInt32();
-        var edgeCount = reader.ReadInt32();
-
-        if (nodeCount < 0 || edgeCount < 0)
+        byte[] payload;
+        using (var decompressor = new BrotliStream(file, CompressionMode.Decompress, leaveOpen: true))
+        using (var buffer = new MemoryStream(1 << 20))
         {
-            throw new CoreException(ErrorCode.InvalidScenario, "файл графа: отрицательное число узлов или рёбер");
+            decompressor.CopyTo(buffer);
+            payload = buffer.ToArray();
         }
+
+        var span = payload.AsSpan();
+        var offset = 0;
+        var nodeCount = BinaryPrimitives.ReadInt32LittleEndian(span.Slice(offset, 4));
+        offset += 4;
+        var edgeCount = BinaryPrimitives.ReadInt32LittleEndian(span.Slice(offset, 4));
+        offset += 4;
+        var geometryCount = BinaryPrimitives.ReadInt32LittleEndian(span.Slice(offset, 4));
+        offset += 4;
+
+        if (nodeCount < 0 || edgeCount < 0 || geometryCount < 0)
+        {
+            throw new CoreException(ErrorCode.InvalidScenario, "файл графа: отрицательные размеры");
+        }
+
+        var nodesLat = ReadIntColumn(span, ref offset, nodeCount);
+        var nodesLon = ReadIntColumn(span, ref offset, nodeCount);
+        var signals = span.Slice(offset, nodeCount).ToArray();
+        offset += nodeCount;
 
         var builder = new RoadGraphBuilder();
         for (var i = 0; i < nodeCount; i++)
         {
-            var lat = reader.ReadDouble();
-            var lon = reader.ReadDouble();
-            var signals = reader.ReadByte();
-            builder.AddNode(GeoPoint.Create(lat, lon), signals);
+            builder.AddNode(GeoPoint.Create(nodesLat[i] / CoordinateScale, nodesLon[i] / CoordinateScale), signals[i]);
         }
 
-        var edges = new EdgeRecord[edgeCount];
-        var geometryCount = 0;
+        var from = ReadIntColumn(span, ref offset, edgeCount);
+        var to = ReadIntColumn(span, ref offset, edgeCount);
+        var length = ReadFloatColumn(span, ref offset, edgeCount);
+        var speed = Take(span, ref offset, edgeCount);
+        var lanes = Take(span, ref offset, edgeCount);
+        var edgeSignals = Take(span, ref offset, edgeCount);
+        var classes = Take(span, ref offset, edgeCount);
+        var flags = Take(span, ref offset, edgeCount);
+        var capacity = ReadUShortColumn(span, ref offset, edgeCount);
+        var height = ReadUShortColumn(span, ref offset, edgeCount);
+        var weight = ReadUShortColumn(span, ref offset, edgeCount);
+        var points = ReadUShortColumn(span, ref offset, edgeCount);
+
+        var allPoints = new GeoPoint[geometryCount];
+        var pointIndex = 0;
 
         for (var i = 0; i < edgeCount; i++)
         {
-            var record = new EdgeRecord
+            var count = points[i];
+            var start = pointIndex;
+            var currentLat = 0;
+            var currentLon = 0;
+
+            for (var k = 0; k < count; k++)
             {
-                From = reader.ReadInt32(),
-                To = reader.ReadInt32(),
-                Length = reader.ReadDouble(),
-                Speed = reader.ReadDouble(),
-                Lanes = reader.ReadByte(),
-                Signals = reader.ReadByte(),
-                Capacity = reader.ReadInt32(),
-                HasMaxHeight = reader.ReadBoolean(),
-                MaxHeight = reader.ReadDouble(),
-                HasMaxWeight = reader.ReadBoolean(),
-                MaxWeight = reader.ReadDouble(),
-                Class = (RoadClass)reader.ReadByte(),
-                Flags = (EdgeFlags)reader.ReadInt32(),
-                GeometryOffset = geometryCount,
-                GeometryCount = 0,
-            };
+                if (k == 0)
+                {
+                    currentLat = BinaryPrimitives.ReadInt32LittleEndian(span.Slice(offset, 4));
+                    offset += 4;
+                    currentLon = BinaryPrimitives.ReadInt32LittleEndian(span.Slice(offset, 4));
+                    offset += 4;
+                }
+                else
+                {
+                    currentLat += ReadZigZag(span, ref offset);
+                    currentLon += ReadZigZag(span, ref offset);
+                }
 
-            var offset = reader.ReadInt32();
-            var count = reader.ReadInt32();
-            record.GeometryOffset = offset;
-            record.GeometryCount = count;
-            edges[i] = record;
-            geometryCount += count;
-        }
-
-        var totalGeometry = reader.ReadInt32();
-        if (totalGeometry != geometryCount)
-        {
-            throw new CoreException(ErrorCode.InvalidScenario, "файл графа: несовпадение объёма геометрии");
-        }
-
-        var points = new GeoPoint[totalGeometry];
-        for (var i = 0; i < totalGeometry; i++)
-        {
-            var lat = reader.ReadDouble();
-            var lon = reader.ReadDouble();
-            points[i] = GeoPoint.Create(lat, lon);
-        }
-
-        foreach (var record in edges)
-        {
-            if (record.GeometryOffset < 0 || record.GeometryCount < 0
-                || record.GeometryOffset + record.GeometryCount > points.Length)
-            {
-                throw new CoreException(ErrorCode.InvalidScenario, "файл графа: геометрия ребра выходит за границы массива");
+                allPoints[pointIndex++] = GeoPoint.Create(currentLat / CoordinateScale, currentLon / CoordinateScale);
             }
 
             builder.AddEdge(
-                new NodeId(record.From),
-                new NodeId(record.To),
-                Meters.Create(record.Length),
-                Kph.Create(record.Speed),
-                record.Lanes,
-                record.Signals,
-                VehiclesPerHour.Create(record.Capacity),
-                record.HasMaxHeight ? Meters.Create(record.MaxHeight) : null,
-                record.HasMaxWeight ? record.MaxWeight : null,
-                record.Class,
-                record.Flags,
-                points.AsSpan(record.GeometryOffset, record.GeometryCount));
+                new NodeId(from[i]),
+                new NodeId(to[i]),
+                Meters.Create(length[i]),
+                Kph.Create(speed[i]),
+                lanes[i],
+                edgeSignals[i],
+                VehiclesPerHour.Create(capacity[i]),
+                height[i] == 0 ? null : Meters.Create(height[i] / 10.0),
+                weight[i] == 0 ? null : weight[i] / 10.0,
+                (RoadClass)classes[i],
+                (EdgeFlags)flags[i],
+                allPoints.AsSpan(start, count));
+        }
+
+        if (offset != span.Length)
+        {
+            throw new CoreException(ErrorCode.InvalidScenario, "файл графа: лишние данные после геометрии");
         }
 
         return builder.Build();
     }
 
-    private struct EdgeRecord
+    private static void WriteIntColumn(BinaryWriter writer, int[] values) =>
+        writer.Write(MemoryMarshal.AsBytes(values.AsSpan()));
+
+    private static void WriteFloatColumn(BinaryWriter writer, float[] values) =>
+        writer.Write(MemoryMarshal.AsBytes(values.AsSpan()));
+
+    private static void WriteUShortColumn(BinaryWriter writer, ushort[] values) =>
+        writer.Write(MemoryMarshal.AsBytes(values.AsSpan()));
+
+    private static int[] ReadIntColumn(ReadOnlySpan<byte> span, ref int offset, int count)
     {
-        public int From;
+        var result = new int[count];
+        var bytes = span.Slice(offset, count * 4);
+        for (var i = 0; i < count; i++)
+        {
+            result[i] = BinaryPrimitives.ReadInt32LittleEndian(bytes.Slice(i * 4, 4));
+        }
 
-        public int To;
-
-        public double Length;
-
-        public double Speed;
-
-        public byte Lanes;
-
-        public byte Signals;
-
-        public int Capacity;
-
-        public bool HasMaxHeight;
-
-        public double MaxHeight;
-
-        public bool HasMaxWeight;
-
-        public double MaxWeight;
-
-        public RoadClass Class;
-
-        public EdgeFlags Flags;
-
-        public int GeometryOffset;
-
-        public int GeometryCount;
+        offset += count * 4;
+        return result;
     }
+
+    private static float[] ReadFloatColumn(ReadOnlySpan<byte> span, ref int offset, int count)
+    {
+        var result = new float[count];
+        var bytes = span.Slice(offset, count * 4);
+        for (var i = 0; i < count; i++)
+        {
+            result[i] = BinaryPrimitives.ReadSingleLittleEndian(bytes.Slice(i * 4, 4));
+        }
+
+        offset += count * 4;
+        return result;
+    }
+
+    private static ushort[] ReadUShortColumn(ReadOnlySpan<byte> span, ref int offset, int count)
+    {
+        var result = new ushort[count];
+        var bytes = span.Slice(offset, count * 2);
+        for (var i = 0; i < count; i++)
+        {
+            result[i] = BinaryPrimitives.ReadUInt16LittleEndian(bytes.Slice(i * 2, 2));
+        }
+
+        offset += count * 2;
+        return result;
+    }
+
+    private static byte[] Take(ReadOnlySpan<byte> span, ref int offset, int count)
+    {
+        var result = span.Slice(offset, count).ToArray();
+        offset += count;
+        return result;
+    }
+
+    private static void WriteZigZag(BinaryWriter writer, int value)
+    {
+        var encoded = (uint)((value << 1) ^ (value >> 31));
+        while (encoded >= 0x80)
+        {
+            writer.Write((byte)(encoded | 0x80));
+            encoded >>= 7;
+        }
+
+        writer.Write((byte)encoded);
+    }
+
+    private static int ReadZigZag(ReadOnlySpan<byte> span, ref int offset)
+    {
+        uint result = 0;
+        var shift = 0;
+        while (true)
+        {
+            var b = span[offset++];
+            result |= (uint)(b & 0x7F) << shift;
+            if ((b & 0x80) == 0)
+            {
+                break;
+            }
+
+            shift += 7;
+            if (shift > 28)
+            {
+                throw new CoreException(ErrorCode.InvalidScenario, "файл графа: слишком длинный varint в геометрии");
+            }
+        }
+
+        return (int)(result >> 1) ^ -(int)(result & 1);
+    }
+
+    private static int Quantize(double degrees) => (int)Math.Round(degrees * CoordinateScale);
+
+    private static CompressionLevel CompressionLevelFor(string? mode) => mode switch
+    {
+        "none" => CompressionLevel.NoCompression,
+        "fastest" => CompressionLevel.Fastest,
+        "smallest" => CompressionLevel.SmallestSize,
+        _ => CompressionLevel.Optimal,
+    };
 }

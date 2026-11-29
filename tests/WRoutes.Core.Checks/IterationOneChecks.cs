@@ -88,7 +88,8 @@ public static class GraphChecks
         var second = graph.Edge(new EdgeId(1));
         Check.Equal(first.From, second.To);
         Check.Equal(first.To, second.From);
-        Check.Equal(3, first.GeometryPointCount);
+        // Прямой участок 1-2-3 упрощается до двух точек: средняя не нужна.
+        Check.Equal(2, first.GeometryPointCount);
         Check.Equal(true, first.Length.Value > 200 && first.Length.Value < 260);
     }
 
@@ -205,7 +206,7 @@ public static class StorageChecks
 
             var original = graph.Edge(new EdgeId(0));
             var restored = loaded.Edge(new EdgeId(0));
-            Check.Equal(original.Length.Value, restored.Length.Value);
+            Check.Equal(true, Math.Abs(original.Length.Value - restored.Length.Value) < 0.01);
             Check.Equal(original.MaxHeight?.Value, restored.MaxHeight?.Value);
             Check.Equal(original.Class, restored.Class);
             Check.Equal(original.GeometryPointCount, restored.GeometryPointCount);
