@@ -55,6 +55,12 @@ var checks = new (string Name, Action Body)[]
     ("Поток: перекрытие снижает пропускную способность", FlowChecks.BlockedRouteLowersThroughput),
     ("Поток: нет пути — ноль", FlowChecks.NoPathGivesZero),
     ("Поток: спрос больше максимума сообщается", FlowChecks.DemandAboveCapacityIsReported),
+
+    ("Сценарий: сохранение и загрузка", ScenarioChecks.RoundTripsScenario),
+    ("Сценарий: чужая версия отклоняется", ScenarioChecks.RejectsForeignVersion),
+    ("Экспорт: GeoJSON с линией и свойствами", ScenarioChecks.GeoJsonHasLineAndProperties),
+    ("Экспорт: CSV вариантов", ScenarioChecks.CsvHasHeaderAndRows),
+    ("Экспорт: CSV потоков", ScenarioChecks.FlowCsvListsEdges),
 };
 
 var failed = 0;

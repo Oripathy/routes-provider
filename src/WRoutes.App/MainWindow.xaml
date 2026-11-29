@@ -6,6 +6,19 @@
         Height="820" Width="1280"
         Background="#1E1E1E">
     <DockPanel>
+        <Menu DockPanel.Dock="Top" Background="#2D2D30" Foreground="#E0E0E0">
+            <MenuItem Header="Файл" Foreground="#E0E0E0">
+                <MenuItem Header="Загрузить граф…" Click="OnLoadGraph"/>
+                <Separator/>
+                <MenuItem Header="Загрузить сценарий…" Click="OnLoadScenario"/>
+                <MenuItem Header="Сохранить сценарий…" Click="OnSaveScenario"/>
+                <Separator/>
+                <MenuItem Header="Экспорт маршрута в GeoJSON…" Click="OnExportGeoJson"/>
+                <MenuItem Header="Экспорт вариантов в CSV…" Click="OnExportCsv"/>
+                <MenuItem Header="Экспорт потоков в CSV…" Click="OnExportFlowCsv"/>
+            </MenuItem>
+        </Menu>
+
         <ToolBarTray DockPanel.Dock="Top" Background="#2D2D30">
             <ToolBar Background="#2D2D30">
                 <Button Content="Загрузить граф…" Click="OnLoadGraph" Padding="8,2"/>

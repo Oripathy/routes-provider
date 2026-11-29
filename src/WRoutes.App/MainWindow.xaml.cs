@@ -17,6 +17,7 @@ using WRoutes.Core.Flow;
 using WRoutes.Core.Routing;
 using WRoutes.Core.Scenarios;
 using WRoutes.Core.Units;
+using WRoutes.Data.Export;
 using WRoutes.Data.Storage;
 using Point = System.Windows.Point;
 
@@ -53,6 +54,9 @@ public partial class MainWindow : Window
     private double[]? _maxY;
     private bool _fitPending;
     private Route? _lastRoute;
+    private IReadOnlyList<Route> _lastAlternatives = Array.Empty<Route>();
+    private FlowSolution? _lastFlow;
+    private string? _graphFile;
     private System.Windows.Threading.DispatcherTimer? _viewportTimer;
 
     public MainWindow()
@@ -139,6 +143,19 @@ public partial class MainWindow : Window
                 {
                     OnFlow(this, new RoutedEventArgs());
                 }
+
+                var saveIndex = Array.IndexOf(cli, "--save-scenario");
+                if (saveIndex > 0 && saveIndex + 1 < cli.Length)
+                {
+                    SaveScenarioFile(cli[saveIndex + 1], out var message);
+                    Diag(message);
+                }
+
+                var exportIndex = Array.IndexOf(cli, "--export");
+                if (exportIndex > 0 && exportIndex + 1 < cli.Length)
+                {
+                    ExportGeoJsonFile(cli[exportIndex + 1]);
+                }
             }));
     }
 
@@ -207,12 +224,218 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnSaveScenario(object sender, RoutedEventArgs e)
+    {
+        if (_graph is null)
+        {
+            Status("Сначала загрузите граф.");
+            return;
+        }
+
+        var dialog = new SaveFileDialog
+        {
+            Title = "Сохранить сценарий",
+            Filter = "Сценарий (*.json)|*.json",
+            FileName = "scenario.json",
+        };
+
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        SaveScenarioFile(dialog.FileName, out var message);
+        Status(message);
+    }
+
+    private void SaveScenarioFile(string path, out string message)
+    {
+        if (_graph is null)
+        {
+            message = "Сначала загрузите граф.";
+            return;
+        }
+
+        var scenario = BuildScenario();
+        var state = new ScenarioState(
+            scenario.Vehicle,
+            scenario.Load,
+            scenario.Blocked.ToArray(),
+            scenario.CapacityOverrides.ToDictionary(pair => pair.Key, pair => pair.Value.Value),
+            _from,
+            _to,
+            _graphFile);
+
+        ScenarioStore.Save(state, path);
+        message = $"Сценарий сохранён: {path}";
+    }
+
+    private void ExportGeoJsonFile(string path)
+    {
+        if (_graph is null || _lastRoute is null)
+        {
+            return;
+        }
+
+        var scenario = BuildScenario();
+        File.WriteAllText(path, Exporter.RouteToGeoJson(_graph, _lastRoute, scenario.Vehicle, scenario.Load));
+        Diag($"экспорт GeoJSON: {path}");
+    }
+
+    private void ExportGeoJsonDialog()
+    {
+        if (_graph is null || _lastRoute is null)
+        {
+            Status("Сначала постройте маршрут.");
+            return;
+        }
+
+        var dialog = new SaveFileDialog
+        {
+            Title = "Экспорт маршрута",
+            Filter = "GeoJSON (*.geojson)|*.geojson",
+            FileName = "route.geojson",
+        };
+
+        if (dialog.ShowDialog() == true)
+        {
+            ExportGeoJsonFile(dialog.FileName);
+            Status($"Маршрут сохранён: {dialog.FileName}");
+        }
+    }
+
+    private void OnLoadScenario(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Загрузить сценарий",
+            Filter = "Сценарий (*.json)|*.json",
+        };
+
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        ScenarioState state;
+        try
+        {
+            state = ScenarioStore.Load(dialog.FileName);
+        }
+        catch (CoreException error)
+        {
+            MessageBox.Show(error.Message, "Не удалось загрузить сценарий", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        ApplyVehicle(state.Vehicle);
+        LoadSlider.Value = state.Load;
+
+        _blocked.Clear();
+        foreach (var edge in state.Blocked)
+        {
+            _blocked.Add(edge.Value);
+        }
+
+        _from = state.From;
+        _to = state.To;
+        DrawBlocked();
+        DrawMarkers();
+        _routeLayer.Features = Array.Empty<IFeature>();
+        _routeLayer.DataHasChanged();
+
+        if (_from is not null && _to is not null)
+        {
+            ComputeRoute();
+        }
+
+        var mismatch = state.GraphFile is not null
+                       && _graphFile is not null
+                       && !string.Equals(Path.GetFileName(state.GraphFile), Path.GetFileName(_graphFile), StringComparison.OrdinalIgnoreCase);
+
+        Status(mismatch
+            ? $"Сценарий загружен, но собран для «{state.GraphFile}» — номера участков могут не совпадать."
+            : $"Сценарий загружен: {dialog.FileName}");
+    }
+
+    private void ApplyVehicle(Vehicle vehicle)
+    {
+        HeightBox.Text = vehicle.Height.Value.ToString("0.##", CultureInfo.InvariantCulture);
+        WeightBox.Text = vehicle.WeightTonnes.ToString("0.##", CultureInfo.InvariantCulture);
+        SpeedBox.Text = vehicle.MaxSpeed.Value.ToString("0.##", CultureInfo.InvariantCulture);
+        CountBox.Text = vehicle.Count.ToString(CultureInfo.InvariantCulture);
+        HeadwayBox.Text = vehicle.Headway.Value.ToString("0.##", CultureInfo.InvariantCulture);
+    }
+
+    private void OnExportGeoJson(object sender, RoutedEventArgs e) => ExportGeoJsonDialog();
+
+    private void OnExportCsv(object sender, RoutedEventArgs e)
+    {
+        if (_graph is null)
+        {
+            Status("Сначала загрузите граф.");
+            return;
+        }
+
+        IReadOnlyList<Route> routes = _lastAlternatives.Count > 0
+            ? _lastAlternatives
+            : _lastRoute is null
+                ? Array.Empty<Route>()
+                : new[] { _lastRoute };
+
+        if (routes.Count == 0)
+        {
+            Status("Сначала постройте маршрут.");
+            return;
+        }
+
+        var dialog = new SaveFileDialog
+        {
+            Title = "Экспорт вариантов",
+            Filter = "CSV (*.csv)|*.csv",
+            FileName = "routes.csv",
+        };
+
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        File.WriteAllText(dialog.FileName, Exporter.RoutesToCsv(_graph, routes));
+        Status($"Варианты сохранены: {dialog.FileName}");
+    }
+
+    private void OnExportFlowCsv(object sender, RoutedEventArgs e)
+    {
+        if (_graph is null || _lastFlow is null)
+        {
+            Status("Сначала посчитайте пропускную способность.");
+            return;
+        }
+
+        var dialog = new SaveFileDialog
+        {
+            Title = "Экспорт потоков",
+            Filter = "CSV (*.csv)|*.csv",
+            FileName = "flow.csv",
+        };
+
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        File.WriteAllText(dialog.FileName, Exporter.FlowToCsv(_graph, _lastFlow));
+        Status($"Потоки сохранены: {dialog.FileName}");
+    }
+
     /// <summary>Загружает граф из файла и готовит карту. Вынесено ради запуска из командной строки.</summary>
     public void LoadGraphFile(string path)
     {
         try
         {
             _graph = GraphStore.Load(path);
+            _graphFile = path;
         }
         catch (CoreException error)
         {
@@ -231,6 +454,8 @@ public partial class MainWindow : Window
         ConvoyText.Text = string.Empty;
         FlowText.Text = string.Empty;
         FlowList.ItemsSource = null;
+        _lastAlternatives = Array.Empty<Route>();
+        _lastFlow = null;
 
         DrawRoads();
         BuildEdgeBoxes();
@@ -681,6 +906,7 @@ public partial class MainWindow : Window
             RouteSegmentsText.Text = "—";
             ConvoyText.Text = string.Empty;
             DrawBottleneck(null);
+            _lastAlternatives = Array.Empty<Route>();
             AlternativesList.ItemsSource = null;
             Status("Маршрут не найден: все варианты перекрыты или не проходят по габаритам.");
             return;
@@ -759,6 +985,7 @@ public partial class MainWindow : Window
 
         if (_graph.EdgeCount > 200_000)
         {
+            _lastAlternatives = Array.Empty<Route>();
             AlternativesList.ItemsSource = new List<string>
             {
                 "На графах такого размера альтернативы не считаются (слишком долго).",
@@ -767,6 +994,7 @@ public partial class MainWindow : Window
         }
 
         var routes = PathFinder.Alternatives(_graph, scenario, cost, _from.Value, _to.Value, 3);
+        _lastAlternatives = routes;
         AlternativesList.ItemsSource = routes
             .Select((item, index) =>
                 $"{index + 1}. {item.Distance.Kilometers:0.00} км · {item.Time.Minutes:0} мин · {item.EdgeCount} уч.")
@@ -866,6 +1094,7 @@ public partial class MainWindow : Window
 
         var max = FlowSolver.MaxFlow(_graph, scenario, cost, _from.Value, _to.Value);
         var minCost = FlowSolver.MinCostMaxFlow(_graph, scenario, cost, _from.Value, _to.Value);
+        _lastFlow = minCost;
 
         Diag($"поток: Dinic {max.Value.Value}, МСФ {minCost.Value.Value}, маршрутов {minCost.Paths.Count}, " +
              $"{watch.ElapsedMilliseconds} мс");
