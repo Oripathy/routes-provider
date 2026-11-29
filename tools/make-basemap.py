@@ -78,9 +78,9 @@ def main():
                 url = TILE_URL.format(z=zoom, x=x, y=y)
                 request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
                 payload = None
-                for attempt in range(3):
+                for attempt in range(2):
                     try:
-                        with urllib.request.urlopen(request, timeout=30) as response:
+                        with urllib.request.urlopen(request, timeout=10) as response:
                             content_type = response.headers.get("Content-Type", "")
                             if not content_type.startswith("image/"):
                                 raise ValueError(f"не картинка: {content_type}")
