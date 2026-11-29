@@ -13,6 +13,7 @@ using WRoutes.App.Services;
 using WRoutes.Core;
 using WRoutes.Core.Convoy;
 using WRoutes.Core.Domain;
+using WRoutes.Core.Flow;
 using WRoutes.Core.Routing;
 using WRoutes.Core.Scenarios;
 using WRoutes.Core.Units;
@@ -27,12 +28,14 @@ public partial class MainWindow : Window
     private static readonly Color BridgeColor = Color.FromArgb(190, 190, 160, 60);
     private static readonly Color BlockedColor = Color.FromArgb(230, 220, 60, 60);
     private static readonly Color RouteColor = Color.FromArgb(255, 60, 150, 255);
+    private static readonly Color FlowColor = Color.FromArgb(220, 90, 215, 200);
     private static readonly Color StartColor = Color.FromArgb(255, 70, 200, 90);
     private static readonly Color EndColor = Color.FromArgb(255, 240, 180, 40);
 
     private readonly HashSet<int> _blocked = new();
     private readonly MemoryLayer _roadsLayer;
     private readonly MemoryLayer _blockedLayer;
+    private readonly MemoryLayer _flowLayer;
     private readonly MemoryLayer _routeLayer;
     private readonly MemoryLayer _bottleneckLayer;
     private readonly MemoryLayer _markersLayer;
@@ -59,12 +62,14 @@ public partial class MainWindow : Window
         var map = new Map { BackColor = Color.FromArgb(255, 28, 28, 30) };
         _roadsLayer = new MemoryLayer { Name = "Дороги" };
         _blockedLayer = new MemoryLayer { Name = "Перекрытия" };
+        _flowLayer = new MemoryLayer { Name = "Поток" };
         _routeLayer = new MemoryLayer { Name = "Маршрут" };
         _bottleneckLayer = new MemoryLayer { Name = "Узкое место" };
         _markersLayer = new MemoryLayer { Name = "Точки" };
 
         map.Layers.Add(_roadsLayer);
         map.Layers.Add(_blockedLayer);
+        map.Layers.Add(_flowLayer);
         map.Layers.Add(_routeLayer);
         map.Layers.Add(_bottleneckLayer);
         map.Layers.Add(_markersLayer);
@@ -128,6 +133,11 @@ public partial class MainWindow : Window
                 else
                 {
                     FitToGraph();
+                }
+
+                if (Array.IndexOf(cli, "--flow") >= 0)
+                {
+                    OnFlow(this, new RoutedEventArgs());
                 }
             }));
     }
@@ -217,7 +227,10 @@ public partial class MainWindow : Window
         _markersLayer.Features = Array.Empty<IFeature>();
         _blockedLayer.Features = Array.Empty<IFeature>();
         _bottleneckLayer.Features = Array.Empty<IFeature>();
+        _flowLayer.Features = Array.Empty<IFeature>();
         ConvoyText.Text = string.Empty;
+        FlowText.Text = string.Empty;
+        FlowList.ItemsSource = null;
 
         DrawRoads();
         BuildEdgeBoxes();
@@ -826,9 +839,99 @@ public partial class MainWindow : Window
         Status($"Маршрут: {route.Distance.Kilometers:0.0} км за {route.Time.Minutes:0.0} мин.");
     }
 
-    private void OnResetBlocked(object sender, RoutedEventArgs e)
+    /// <summary>Пропускная способность между точками: Dinic и поток минимальной стоимости.</summary>
+    private void OnFlow(object sender, RoutedEventArgs e)
     {
-        _blocked.Clear();
+        if (_graph is null)
+        {
+            Status("Сначала загрузите граф.");
+            return;
+        }
+
+        if (_from is null || _to is null)
+        {
+            Status("Выберите точку А и точку Б.");
+            return;
+        }
+
+        if (_graph.EdgeCount > 100_000)
+        {
+            FlowText.Text = "На графах больше 100 тыс. рёбер поток не считается: нужен срез области.";
+            return;
+        }
+
+        var scenario = BuildScenario();
+        var cost = new CostModel { VehicleSpeed = Kph.Create(Parse(SpeedBox.Text, 60)) };
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        var max = FlowSolver.MaxFlow(_graph, scenario, cost, _from.Value, _to.Value);
+        var minCost = FlowSolver.MinCostMaxFlow(_graph, scenario, cost, _from.Value, _to.Value);
+
+        Diag($"поток: Dinic {max.Value.Value}, МСФ {minCost.Value.Value}, маршрутов {minCost.Paths.Count}, " +
+             $"{watch.ElapsedMilliseconds} мс");
+
+        FlowText.Text =
+            $"Максимум: {max.Value.Value} авт/ч (Dinic), МСФ: {minCost.Value.Value} авт/ч, " +
+            $"среднее {minCost.AverageTime.Minutes:0.0} мин";
+
+        FlowList.ItemsSource = minCost.Paths
+            .OrderByDescending(path => path.Flow.Value)
+            .Take(6)
+            .Select((path, index) =>
+                $"{index + 1}. {path.Flow.Value} авт/ч · {DistanceKm(path.Edges):0.00} км · {path.Edges.Count} уч.")
+            .ToList();
+
+        DrawFlows(minCost);
+        Status($"Пропускная способность: {minCost.Value.Value} авт/ч, среднее время {minCost.AverageTime.Minutes:0.0} мин.");
+    }
+
+    private double DistanceKm(IReadOnlyList<EdgeId> edges)
+    {
+        if (_graph is null)
+        {
+            return 0;
+        }
+
+        var meters = 0.0;
+        foreach (var id in edges)
+        {
+            meters += _graph.Edge(id).Length.Value;
+        }
+
+        return meters / 1000.0;
+    }
+
+    private void DrawFlows(FlowSolution solution)
+    {
+        if (_graph is null || solution.PerEdge.Count == 0)
+        {
+            _flowLayer.Features = Array.Empty<IFeature>();
+            _flowLayer.DataHasChanged();
+            return;
+        }
+
+        var maxFlow = Math.Max(1, solution.PerEdge.Values.Max(value => value.Value));
+        var features = new List<IFeature>(solution.PerEdge.Count);
+        foreach (var (id, flow) in solution.PerEdge)
+        {
+            var line = ToLineString(_graph.Geometry(_graph.Edge(id)));
+            if (line is null)
+            {
+                continue;
+            }
+
+            var width = 1.0 + (6.0 * flow.Value / maxFlow);
+            var feature = new GeometryFeature(line);
+            feature.Styles.Add(new VectorStyle { Line = new Pen(FlowColor, width), Fill = null });
+            features.Add(feature);
+        }
+
+        _flowLayer.Features = features;
+        _flowLayer.DataHasChanged();
+    }
+
+    private void OnResetBlocked(object sender, RoutedEventArgs e)
+    {        _blocked.Clear();
         DrawBlocked();
         _routeLayer.Features = Array.Empty<IFeature>();
         _routeLayer.DataHasChanged();

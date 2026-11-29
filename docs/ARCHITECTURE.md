@@ -4,9 +4,10 @@
 с ограничениями (высота, разрушения, светофоры, повороты), пропускная способность и время
 прохождения колонны. Десктоп, без бэкенда, без сети в рантайме.
 
-**Статус:** итерации 0–4 сделаны — OSM читается в два прохода, граф строится и сохраняется
+**Статус:** итерации 0–5 сделаны — OSM читается в два прохода, граф строится и сохраняется
 в потоковом двоичном формате, маршрут считается с высотой, перекрытиями, светофорами и
-поворотами, есть WPF-интерфейс и модель колонны с узкими местами. 37 проверок зелёные.
+поворотами, есть WPF-интерфейс, модель колонны с узкими местами и расчёт пропускной способности
+(Dinic и поток минимальной стоимости с разложением на маршруты). 44 проверки зелёные.
 Регион — Российская Федерация; проверено на Сибирском федеральном округе (4,2 млн рёбер).
 
 Предыдущая версия на Rust сохранена в `legacy/rust-spike/` — как справка по модели домена,
@@ -156,23 +157,36 @@ public sealed class Passability
 ### Flow
 
 ```csharp
-public sealed record FlowSolution(
-    VehiclesPerHour Value, Seconds Cost,
-    IReadOnlyDictionary<EdgeId, VehiclesPerHour> PerEdge,
-    IReadOnlyList<FlowPath> Paths);
+public sealed class FlowSolution
+{
+    public VehiclesPerHour Value { get; }        // сколько доходит до цели
+    public Seconds AverageTime { get; }          // среднее время машины в потоке
+    public Seconds TotalCost { get; }            // поток × время по участкам
+    public IReadOnlyDictionary<EdgeId, VehiclesPerHour> PerEdge { get; }
+    public IReadOnlyList<FlowPath> Paths { get; } // разложение потока на маршруты
+    public bool DemandSatisfied { get; }
+}
 
 public static class FlowSolver
 {
-    public static FlowSolution MaxFlow(RoadGraph g, Scenario s, Passability p);
-    public static FlowSolution MinCostMaxFlow(RoadGraph g, Scenario s, Passability p, CostModel c);
+    public static FlowSolution MaxFlow(g, scenario, cost, source, sink);
+    public static FlowSolution MinCostMaxFlow(g, scenario, cost, source, sink);
+    public static FlowSolution MinCostFlow(g, scenario, cost, source, sink, int demand);
 }
 ```
 
-Ёмкости квантуются в целые единицы (100 авт/ч). Dinic — максимальный поток, затем SSP с
-потенциалами — поток минимальной стоимости при той же величине.
+Сеть — по дорожным рёбрам: вершины это перекрёстки, дуги — участки, ёмкость в авт/ч (целые),
+стоимость — время проезда. Dinic даёт максимальный поток, SSP с потенциалами — тот же поток
+минимальной стоимости.
 
-Обязательный тест-контрпример: чистый max-flow выбирает вдвое более длинный маршрут при том же
-потоке, а МСМФ — короткий.
+**Повороты в потоке не учитываются.** Учёт штрафа за поворот требует состояния «дуга», и сеть
+выросла бы на порядок; для оценки пропускной способности это приемлемое упрощение, и оно
+зафиксировано здесь явно.
+
+`MinCostFlow` с заданным спросом — ответ на исходную задачу: Dinic максимизирует «сколько влезет»
+и может залить поток в длинный объезд, а МСФ при том же спросе выбирает короткий маршрут.
+Контрпример в проверках: короткий путь 500 авт/ч и объезд 1000 авт/ч; спрос 300 — МСФ идёт
+только по короткому (12 с на машину), Dinic заполняет оба и даёт среднее 804 с.
 
 ### Convoy
 

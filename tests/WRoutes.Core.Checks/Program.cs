@@ -47,6 +47,14 @@ var checks = new (string Name, Action Body)[]
     ("Колонна: узкое место задаёт интервал", ConvoyChecks.BottleneckSetsSpacingForWholeColumn),
     ("Колонна: собственный интервал может быть больше", ConvoyChecks.OwnHeadwayCanDominate),
     ("Колонна: нулевая ёмкость не делит на ноль", ConvoyChecks.ZeroCapacityIsCapped),
+
+    ("Поток: Dinic использует оба маршрута", FlowChecks.DinicUsesBothRoutes),
+    ("Поток: минимальная стоимость выбирает короткий", FlowChecks.MinCostFlowPicksShortRoute),
+    ("Поток: МСМФ сохраняет величину и режет цену", FlowChecks.MinCostMaxFlowKeepsValueAndCutsCost),
+    ("Поток: разложение совпадает с величиной", FlowChecks.DecompositionMatchesValue),
+    ("Поток: перекрытие снижает пропускную способность", FlowChecks.BlockedRouteLowersThroughput),
+    ("Поток: нет пути — ноль", FlowChecks.NoPathGivesZero),
+    ("Поток: спрос больше максимума сообщается", FlowChecks.DemandAboveCapacityIsReported),
 };
 
 var failed = 0;
