@@ -31,14 +31,17 @@ public partial class MainWindow : Window
     private static readonly Color RoadColor = Color.FromArgb(150, 130, 140, 150);
     private static readonly Color BridgeColor = Color.FromArgb(190, 190, 160, 60);
     private static readonly Color BlockedColor = Color.FromArgb(230, 220, 60, 60);
+    private static readonly Color CapacityColor = Color.FromArgb(230, 200, 120, 255);
     private static readonly Color RouteColor = Color.FromArgb(255, 60, 150, 255);
     private static readonly Color FlowColor = Color.FromArgb(220, 90, 215, 200);
     private static readonly Color StartColor = Color.FromArgb(255, 70, 200, 90);
     private static readonly Color EndColor = Color.FromArgb(255, 240, 180, 40);
 
     private readonly HashSet<int> _blocked = new();
+    private readonly Dictionary<int, int> _capacityOverrides = new();
     private readonly MemoryLayer _roadsLayer;
     private readonly MemoryLayer _blockedLayer;
+    private readonly MemoryLayer _capacityLayer;
     private readonly MemoryLayer _flowLayer;
     private readonly MemoryLayer _routeLayer;
     private readonly MemoryLayer _bottleneckLayer;
@@ -70,6 +73,7 @@ public partial class MainWindow : Window
         var map = new Map { BackColor = Color.FromArgb(255, 28, 28, 30) };
         _roadsLayer = new MemoryLayer { Name = "Дороги" };
         _blockedLayer = new MemoryLayer { Name = "Перекрытия" };
+        _capacityLayer = new MemoryLayer { Name = "Ёмкости" };
         _flowLayer = new MemoryLayer { Name = "Поток" };
         _routeLayer = new MemoryLayer { Name = "Маршрут" };
         _bottleneckLayer = new MemoryLayer { Name = "Узкое место" };
@@ -77,6 +81,7 @@ public partial class MainWindow : Window
 
         map.Layers.Add(_roadsLayer);
         map.Layers.Add(_blockedLayer);
+        map.Layers.Add(_capacityLayer);
         map.Layers.Add(_flowLayer);
         map.Layers.Add(_routeLayer);
         map.Layers.Add(_bottleneckLayer);
@@ -416,9 +421,16 @@ public partial class MainWindow : Window
             _blocked.Add(edge.Value);
         }
 
+        _capacityOverrides.Clear();
+        foreach (var (edge, capacity) in state.Capacity)
+        {
+            _capacityOverrides[edge.Value] = capacity;
+        }
+
         _from = state.From;
         _to = state.To;
         DrawBlocked();
+        DrawCapacityOverrides();
         DrawMarkers();
         _routeLayer.Features = Array.Empty<IFeature>();
         _routeLayer.DataHasChanged();
@@ -523,6 +535,7 @@ public partial class MainWindow : Window
         }
 
         _blocked.Clear();
+        _capacityOverrides.Clear();
         _from = null;
         _to = null;
         _routeLayer.Features = Array.Empty<IFeature>();
@@ -530,6 +543,8 @@ public partial class MainWindow : Window
         _blockedLayer.Features = Array.Empty<IFeature>();
         _bottleneckLayer.Features = Array.Empty<IFeature>();
         _flowLayer.Features = Array.Empty<IFeature>();
+        _capacityLayer.Features = Array.Empty<IFeature>();
+        CapacityText.Text = "Переопределений ёмкости: 0";
         ConvoyText.Text = string.Empty;
         FlowText.Text = string.Empty;
         FlowList.ItemsSource = null;
@@ -781,6 +796,12 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (ModeCapacity.IsChecked == true)
+        {
+            SetNearestEdgeCapacity(geo);
+            return;
+        }
+
         var node = PathFinder.NearestNode(_graph, geo);
         if (ModeA.IsChecked == true)
         {
@@ -840,9 +861,59 @@ public partial class MainWindow : Window
 
     private void ToggleNearestEdge(GeoPoint geo)
     {
-        if (_graph is null)
+        var best = FindNearestEdge(geo);
+        if (best < 0)
         {
             return;
+        }
+
+        if (!_blocked.Remove(best))
+        {
+            _blocked.Add(best);
+        }
+
+        DrawBlocked();
+        if (_from is not null && _to is not null)
+        {
+            ComputeRoute();
+        }
+
+        Status($"Перекрытий: {_blocked.Count}");
+    }
+
+    /// <summary>Задаёт ёмкость ближайшему участку: ремонт, реверс, ограничение.</summary>
+    private void SetNearestEdgeCapacity(GeoPoint geo)
+    {
+        var best = FindNearestEdge(geo);
+        if (best < 0)
+        {
+            return;
+        }
+
+        var capacity = Math.Max(1, (int)Math.Round(Parse(CapacityBox.Text, 300)));
+        if (_capacityOverrides.TryGetValue(best, out var existing) && existing == capacity)
+        {
+            _capacityOverrides.Remove(best);
+        }
+        else
+        {
+            _capacityOverrides[best] = capacity;
+        }
+
+        DrawCapacityOverrides();
+        if (_from is not null && _to is not null)
+        {
+            ComputeRoute();
+        }
+
+        Status($"Переопределений ёмкости: {_capacityOverrides.Count}");
+    }
+
+    private int FindNearestEdge(GeoPoint geo)
+    {
+        if (_graph is null)
+        {
+            return -1;
         }
 
         var world = WorldMercator.FromGeo(geo);
@@ -878,23 +949,33 @@ public partial class MainWindow : Window
             }
         }
 
-        if (best < 0 || bestDistance > threshold)
+        return best >= 0 && bestDistance <= threshold ? best : -1;
+    }
+
+    private void DrawCapacityOverrides()
+    {
+        if (_graph is null)
         {
             return;
         }
 
-        if (!_blocked.Remove(best))
+        var features = new List<IFeature>(_capacityOverrides.Count);
+        foreach (var index in _capacityOverrides.Keys)
         {
-            _blocked.Add(best);
+            var line = ToLineString(_graph.Geometry(_graph.Edge(new EdgeId(index))));
+            if (line is null)
+            {
+                continue;
+            }
+
+            var feature = new GeometryFeature(line);
+            feature.Styles.Add(new VectorStyle { Line = new Pen(CapacityColor, 3.5), Fill = null });
+            features.Add(feature);
         }
 
-        DrawBlocked();
-        if (_from is not null && _to is not null)
-        {
-            ComputeRoute();
-        }
-
-        Status($"Перекрытий: {_blocked.Count}");
+        _capacityLayer.Features = features;
+        _capacityLayer.DataHasChanged();
+        CapacityText.Text = $"Переопределений ёмкости: {_capacityOverrides.Count}";
     }
 
     private void DrawBlocked()
@@ -1123,6 +1204,11 @@ public partial class MainWindow : Window
             scenario.Block(new EdgeId(index));
         }
 
+        foreach (var (index, capacity) in _capacityOverrides)
+        {
+            scenario.SetCapacity(new EdgeId(index), VehiclesPerHour.Create(capacity));
+        }
+
         return scenario;
     }
 
@@ -1261,11 +1347,14 @@ public partial class MainWindow : Window
     }
 
     private void OnResetBlocked(object sender, RoutedEventArgs e)
-    {        _blocked.Clear();
+    {
+        _blocked.Clear();
+        _capacityOverrides.Clear();
         DrawBlocked();
+        DrawCapacityOverrides();
         _routeLayer.Features = Array.Empty<IFeature>();
         _routeLayer.DataHasChanged();
-        Status("Перекрытия сброшены.");
+        Status("Перекрытия и ёмкости сброшены.");
     }
 
     private void FitIfPending()

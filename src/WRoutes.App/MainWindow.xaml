@@ -30,10 +30,11 @@
                 <RadioButton x:Name="ModeA" Content="Точка А" GroupName="Mode" IsChecked="True" Foreground="White" VerticalAlignment="Center"/>
                 <RadioButton x:Name="ModeB" Content="Точка Б" GroupName="Mode" Foreground="White" VerticalAlignment="Center"/>
                 <RadioButton x:Name="ModeBlock" Content="Перекрыть" GroupName="Mode" Foreground="White" VerticalAlignment="Center"/>
+                <RadioButton x:Name="ModeCapacity" Content="Ёмкость" GroupName="Mode" Foreground="White" VerticalAlignment="Center"/>
                 <Separator/>
                 <Button Content="Маршрут" Click="OnRoute" Padding="8,2"/>
                 <Button Content="Пропускная способность" Click="OnFlow" Padding="8,2"/>
-                <Button Content="Сбросить перекрытия" Click="OnResetBlocked" Padding="8,2"/>
+                <Button Content="Сбросить правки" Click="OnResetBlocked" Padding="8,2"/>
             </ToolBar>
         </ToolBarTray>
 
@@ -80,6 +81,9 @@
                     <TextBlock x:Name="ConvoyText" Text="" TextWrapping="Wrap" Margin="0,0,0,8"/>
                     <TextBlock x:Name="FlowText" Text="" TextWrapping="Wrap" Margin="0,0,0,8"/>
                     <TextBlock x:Name="BlockedText" Text="Перекрытий: 0"/>
+                    <TextBlock x:Name="CapacityText" Text="Переопределений ёмкости: 0" Margin="0,2,0,8"/>
+                    <TextBlock Text="Ёмкость участка, авт/ч"/>
+                    <TextBox x:Name="CapacityBox" Text="300" Margin="0,2,0,8"/>
 
                     <TextBlock Text="Варианты" FontSize="15" FontWeight="Bold" Margin="0,12,0,6"/>
                     <ListBox x:Name="AlternativesList" Height="150" Background="#1E1E1E" Foreground="#E0E0E0"/>

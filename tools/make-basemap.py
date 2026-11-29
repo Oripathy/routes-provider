@@ -33,20 +33,25 @@ def main():
     parser.add_argument("--zoom", default="12-16", help="диапазон зумов, например 12-16")
     parser.add_argument("--out", required=True)
     parser.add_argument("--name", default="OSM basemap")
+    parser.add_argument("--append", action="store_true", help="дописать тайлы в существующий файл")
+    parser.add_argument("--delay", type=float, default=0.15, help="пауза между запросами, секунды")
     args = parser.parse_args()
 
     min_lon, min_lat, max_lon, max_lat = (float(v) for v in args.bbox.split(","))
     zoom_from, zoom_to = (int(v) for v in args.zoom.split("-"))
 
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
-    if os.path.exists(args.out):
+    appending = args.append and os.path.exists(args.out)
+
+    if not appending and os.path.exists(args.out):
         os.remove(args.out)
 
     connection = sqlite3.connect(args.out)
-    connection.execute(
-        "CREATE TABLE tiles (zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB)")
-    connection.execute("CREATE UNIQUE INDEX tile_index ON tiles (zoom_level, tile_column, tile_row)")
-    connection.execute("CREATE TABLE metadata (name TEXT, value TEXT)")
+    if not appending:
+        connection.execute(
+            "CREATE TABLE tiles (zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB)")
+        connection.execute("CREATE UNIQUE INDEX tile_index ON tiles (zoom_level, tile_column, tile_row)")
+        connection.execute("CREATE TABLE metadata (name TEXT, value TEXT)")
 
     metadata = {
         "name": args.name,
@@ -57,7 +62,9 @@ def main():
         "bounds": f"{min_lon},{min_lat},{max_lon},{max_lat}",
         "attribution": "© OpenStreetMap contributors, ODbL",
     }
-    connection.executemany("INSERT INTO metadata VALUES (?, ?)", metadata.items())
+    if not appending:
+        connection.executemany("INSERT INTO metadata VALUES (?, ?)", metadata.items())
+
 
     downloaded = 0
     failed = 0
@@ -91,7 +98,7 @@ def main():
                     (zoom, x, tms_row, sqlite3.Binary(payload)))
                 downloaded += 1
                 total_bytes += len(payload)
-                time.sleep(0.05)
+                time.sleep(max(0.0, args.delay))
 
         print(f"zoom {zoom}: всего тайлов {downloaded}, сбоев {failed}")
 
