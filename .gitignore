@@ -4,6 +4,9 @@ obj/
 *.user
 .vs/
 
+# Готовые сборки для заказчика
+dist/
+
 # Локальные кэши, пакеты и toolchain
 .nuget/
 .dotnet/

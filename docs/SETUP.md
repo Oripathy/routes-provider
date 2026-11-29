@@ -191,13 +191,34 @@ dotnet run --project tests\WRoutes.Core.Checks
 декодером (protobuf wire-формат и zlib из стандартной библиотеки). Mapsui и BruTile появятся
 на итерации 3.
 
-## Публикация
+## Сборка для заказчика
 
-```powershell
-dotnet publish src/WRoutes.App -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true
+```cmd
+publish.cmd          :: папка dist\WRoutes
+publish.cmd single   :: один файл dist\WRoutes-single\WRoutes.App.exe
 ```
 
-Требует runtime-паки из NuGet, то есть сначала нужно решить вопрос доступа к ним.
+| Вариант | Размер | Файлов | Особенности |
+|---|---|---|---|
+| `publish.cmd` | 156 МБ | 266 | запускается сразу, ничего не распаковывает |
+| `publish.cmd single` | 74 МБ | 1 | распаковывает нативные библиотеки во временную папку при первом старте |
+
+Обе сборки **self-contained**: на машине заказчика .NET не нужен. Единственное требование —
+Windows x64.
+
+Если на машине закрыта временная папка, одиночному exe нужно указать место распаковки:
+
+```powershell
+$env:DOTNET_BUNDLE_EXTRACT_BASE_DIR = "$env:LOCALAPPDATA\WRoutes"
+.\WRoutes.App.exe
+```
+
+Граф (`graph.bin`) в поставку не входит: приложение открывает его кнопкой «Загрузить граф…»
+или аргументом командной строки. Для Сибири это отдельный файл на 1 ГБ, для города — единицы
+мегабайт.
+
+Проверено: одиночный exe на 74 МБ запускается с графом Монако, строит маршрут 2,8 км,
+потребляет около 220 МБ памяти; версия в свойствах файла — 0.1.0.
 
 ## Git
 

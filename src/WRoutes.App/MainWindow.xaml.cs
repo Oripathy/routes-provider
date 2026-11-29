@@ -644,7 +644,7 @@ public partial class MainWindow : Window
             var feature = new GeometryFeature(new MultiLineString(lines.ToArray()));
             feature.Styles.Add(new VectorStyle
             {
-                Line = new Pen(RoadColor, Width(roadClass)),
+                Line = new Pen(RoadColor, ClassWidth(roadClass)),
                 Fill = null,
             });
             features.Add(feature);
@@ -653,7 +653,7 @@ public partial class MainWindow : Window
         return features;
     }
 
-    private static double Width(RoadClass roadClass) => roadClass switch
+    private static double ClassWidth(RoadClass roadClass) => roadClass switch
     {
         RoadClass.Motorway => 2.2,
         RoadClass.Trunk => 2.0,
@@ -752,12 +752,16 @@ public partial class MainWindow : Window
         var best = -1;
         var bestDistance = double.MaxValue;
         const double threshold = 400;
+        var minX = _minX;
+        var minY = _minY;
+        var maxX = _maxX;
+        var maxY = _maxY;
 
         for (var i = 0; i < _graph.EdgeCount; i++)
         {
-            if (_minX is not null
-                && (world.X < _minX[i] - threshold || world.X > _maxX[i] + threshold
-                    || world.Y < _minY[i] - threshold || world.Y > _maxY[i] + threshold))
+            if (minX is not null && minY is not null && maxX is not null && maxY is not null
+                && (world.X < minX[i] - threshold || world.X > maxX[i] + threshold
+                    || world.Y < minY[i] - threshold || world.Y > maxY[i] + threshold))
             {
                 continue;
             }

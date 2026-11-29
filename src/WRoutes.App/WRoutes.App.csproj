@@ -6,7 +6,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="BruTile.MbTiles" Version="4.1.0" />
     <PackageReference Include="Mapsui.Wpf" Version="4.1.1" />
   </ItemGroup>
 
@@ -16,6 +15,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
+    <Version>0.1.0</Version>
+    <Product>WRoutes</Product>
+    <Description>Маршрутизация жизнеобеспечения: маршрут, колонна, пропускная способность</Description>
   </PropertyGroup>
 
 </Project>
