@@ -20,6 +20,9 @@ target/
 
 # Данные региона (качаются и генерируются отдельно)
 assets/*.mbtiles
+assets/*.mbtiles-journal
+assets/*.mbtiles-wal
+assets/*.mbtiles-shm
 assets/*.osm.pbf
 assets/graph.bin
 

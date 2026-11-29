@@ -98,9 +98,12 @@ def main():
                     (zoom, x, tms_row, sqlite3.Binary(payload)))
                 downloaded += 1
                 total_bytes += len(payload)
+                if downloaded % 200 == 0:
+                    print(f"  ... {downloaded} тайлов, {total_bytes / 1024 / 1024:.1f} МБ", flush=True)
                 time.sleep(max(0.0, args.delay))
 
-        print(f"zoom {zoom}: всего тайлов {downloaded}, сбоев {failed}")
+        connection.commit()
+        print(f"zoom {zoom}: всего тайлов {downloaded}, сбоев {failed}", flush=True)
 
     connection.commit()
     connection.close()
