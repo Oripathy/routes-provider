@@ -2,13 +2,16 @@ using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Input;
+using BruTile.MbTiles;
 using Mapsui;
 using Mapsui.Extensions;
 using Mapsui.Layers;
 using Mapsui.Nts;
 using Mapsui.Styles;
+using Mapsui.Tiling.Layers;
 using Microsoft.Win32;
 using NetTopologySuite.Geometries;
+using SQLite;
 using WRoutes.App.Services;
 using WRoutes.Core;
 using WRoutes.Core.Convoy;
@@ -57,6 +60,7 @@ public partial class MainWindow : Window
     private IReadOnlyList<Route> _lastAlternatives = Array.Empty<Route>();
     private FlowSolution? _lastFlow;
     private string? _graphFile;
+    private TileLayer? _basemapLayer;
     private System.Windows.Threading.DispatcherTimer? _viewportTimer;
 
     public MainWindow()
@@ -221,6 +225,81 @@ public partial class MainWindow : Window
         if (dialog.ShowDialog() == true)
         {
             LoadGraphFile(dialog.FileName);
+        }
+    }
+
+    private void OnOpenBasemap(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Подложка MBTiles",
+            Filter = "MBTiles (*.mbtiles)|*.mbtiles|Все файлы (*.*)|*.*",
+        };
+
+        if (dialog.ShowDialog() == true)
+        {
+            LoadBasemapFile(dialog.FileName);
+        }
+    }
+
+    private void OnRemoveBasemap(object sender, RoutedEventArgs e) => RemoveBasemap();
+
+    /// <summary>Подложка из MBTiles: тайлы читаются с диска, сеть не нужна.</summary>
+    private void LoadBasemapFile(string path)
+    {
+        try
+        {
+            RemoveBasemap();
+            var source = new MbTilesTileSource(new SQLiteConnectionString(path, false));
+            _basemapLayer = new TileLayer(source) { Name = "Подложка" };
+            MapControl.Map.Layers.Insert(0, _basemapLayer);
+            MapControl.Refresh();
+            Status($"Подложка загружена: {Path.GetFileName(path)}");
+            Diag($"подложка: {path}");
+        }
+        catch (Exception error)
+        {
+            MessageBox.Show(error.Message, "Не удалось загрузить подложку", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void RemoveBasemap()
+    {
+        if (_basemapLayer is null)
+        {
+            return;
+        }
+
+        MapControl.Map.Layers.Remove(_basemapLayer);
+        _basemapLayer = null;
+        MapControl.Refresh();
+    }
+
+    /// <summary>Ищет подложку рядом с графом: basemap.mbtiles или &lt;имя графа&gt;.mbtiles.</summary>
+    private void TryAutoBasemap(string graphPath)
+    {
+        var directory = Path.GetDirectoryName(graphPath);
+        if (directory is null)
+        {
+            return;
+        }
+
+        var graphName = Path.GetFileName(graphPath);
+        var baseName = graphName.Replace(".graph.bin", string.Empty, StringComparison.OrdinalIgnoreCase);
+        var candidates = new[]
+        {
+            Path.Combine(directory, "basemap.mbtiles"),
+            Path.Combine(directory, baseName + ".mbtiles"),
+            Path.Combine(directory, Path.GetFileNameWithoutExtension(graphName) + ".mbtiles"),
+        };
+
+        foreach (var candidate in candidates)
+        {
+            if (File.Exists(candidate))
+            {
+                LoadBasemapFile(candidate);
+                return;
+            }
         }
     }
 
@@ -460,19 +539,37 @@ public partial class MainWindow : Window
         DrawRoads();
         BuildEdgeBoxes();
         FitToGraph();
+        TryAutoBasemap(path);
         Status($"Граф: {_graph.NodeCount} узлов, {_graph.EdgeCount} рёбер. Выберите точку А на карте.");
         Diag($"загружен граф: рёбер {_graph.EdgeCount}, слоёв {MapControl.Map.Layers.Count}, " +
              $"в roads {(_roadsLayer.Features as System.Collections.ICollection)?.Count}");
     }
 
-    /// <summary>Диагностика запуска: пишет рядом с exe, потому что профиль пользователя недоступен.</summary>
+    /// <summary>Диагностика запуска: во временную папку, а если она закрыта — рядом с exe.</summary>
+    private static readonly string DiagPath = ResolveDiagPath();
+
+    private static string ResolveDiagPath()
+    {
+        try
+        {
+            var directory = Path.Combine(Path.GetTempPath(), "WRoutes");
+            Directory.CreateDirectory(directory);
+            var probe = Path.Combine(directory, "probe.tmp");
+            File.WriteAllText(probe, string.Empty);
+            File.Delete(probe);
+            return Path.Combine(directory, "diag.log");
+        }
+        catch
+        {
+            return Path.Combine(AppContext.BaseDirectory, "diag.log");
+        }
+    }
+
     private static void Diag(string message)
     {
         try
         {
-            File.AppendAllText(
-                Path.Combine(AppContext.BaseDirectory, "diag.log"),
-                $"{DateTime.Now:O} {message}{Environment.NewLine}");
+            File.AppendAllText(DiagPath, $"{DateTime.Now:O} {message}{Environment.NewLine}");
         }
         catch
         {

@@ -17,6 +17,10 @@
                 <MenuItem Header="Экспорт вариантов в CSV…" Click="OnExportCsv"/>
                 <MenuItem Header="Экспорт потоков в CSV…" Click="OnExportFlowCsv"/>
             </MenuItem>
+            <MenuItem Header="Подложка" Foreground="#E0E0E0">
+                <MenuItem Header="Открыть MBTiles…" Click="OnOpenBasemap"/>
+                <MenuItem Header="Убрать подложку" Click="OnRemoveBasemap"/>
+            </MenuItem>
         </Menu>
 
         <ToolBarTray DockPanel.Dock="Top" Background="#2D2D30">
