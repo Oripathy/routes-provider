@@ -1,1 +1,0 @@
-AmneziaWGTunnel$AmneziaVPN
