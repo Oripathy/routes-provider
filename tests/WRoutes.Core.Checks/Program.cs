@@ -42,6 +42,11 @@ var checks = new (string Name, Action Body)[]
     ("Маршрут: ближайший узел к точке", RouteChecks.FindsNearestNode),
 
     ("Граф: светофор на промежуточном узле", SignalChecks.CountsIntermediateTrafficSignal),
+
+    ("Колонна: одиночная машина без растяжения", ConvoyChecks.SingleVehicleHasNoSpread),
+    ("Колонна: узкое место задаёт интервал", ConvoyChecks.BottleneckSetsSpacingForWholeColumn),
+    ("Колонна: собственный интервал может быть больше", ConvoyChecks.OwnHeadwayCanDominate),
+    ("Колонна: нулевая ёмкость не делит на ноль", ConvoyChecks.ZeroCapacityIsCapped),
 };
 
 var failed = 0;

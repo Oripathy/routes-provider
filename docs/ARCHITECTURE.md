@@ -4,9 +4,9 @@
 с ограничениями (высота, разрушения, светофоры, повороты), пропускная способность и время
 прохождения колонны. Десктоп, без бэкенда, без сети в рантайме.
 
-**Статус:** итерации 0–3 сделаны — решение собирается, OSM читается в два прохода, граф
-строится и сохраняется в потоковом двоичном формате, маршрут считается с высотой, перекрытиями,
-светофорами и поворотами, есть WPF-интерфейс с картой и панелью. 33 проверки зелёные.
+**Статус:** итерации 0–4 сделаны — OSM читается в два прохода, граф строится и сохраняется
+в потоковом двоичном формате, маршрут считается с высотой, перекрытиями, светофорами и
+поворотами, есть WPF-интерфейс и модель колонны с узкими местами. 37 проверок зелёные.
 Регион — Российская Федерация; проверено на Сибирском федеральном округе (4,2 млн рёбер).
 
 Предыдущая версия на Rust сохранена в `legacy/rust-spike/` — как справка по модели домена,
@@ -177,14 +177,25 @@ public static class FlowSolver
 ### Convoy
 
 ```csharp
-public sealed record ConvoyTimeline(Seconds Arrival, IReadOnlyList<ConvoyLeg> Legs, Bottleneck? Bottleneck);
+public sealed class ConvoyTimeline
+{
+    public Seconds Arrival { get; }   // когда приедет последняя машина
+    public Seconds Travel { get; }    // чистое время в пути
+    public Seconds Waiting { get; }   // растяжение сверх собственного интервала
+    public IReadOnlyList<ConvoyLeg> Legs { get; }
+    public Bottleneck? Bottleneck { get; }
+}
+
 public static class ConvoyEstimator
 {
-    public static ConvoyTimeline Estimate(Route route, Vehicle vehicle, CostModel cost);
+    public static ConvoyTimeline Estimate(RoadGraph graph, Route route, Scenario scenario, CostModel cost);
 }
 ```
 
-`Arrival = сумма времён рёбер + (Count − 1) × Headway + очереди`, узкое место — минимум ёмкости.
+Модель: интервал между машинами на участке — `max(headway, 3600 / ёмкость)`. Самое узкое место
+задаёт интервал для всей колонны, поэтому `Arrival = Travel + (N − 1) × Spacing`, а
+`Waiting = (N − 1) × (Spacing − headway)`. Это консервативная оценка: колонна, растянутая
+узким местом, обратно не сжимается. Ёмкость 0 трактуется как 1 авт/ч, чтобы не делить на ноль.
 
 ### Geo
 

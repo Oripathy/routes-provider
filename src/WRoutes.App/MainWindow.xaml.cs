@@ -11,6 +11,7 @@ using Microsoft.Win32;
 using NetTopologySuite.Geometries;
 using WRoutes.App.Services;
 using WRoutes.Core;
+using WRoutes.Core.Convoy;
 using WRoutes.Core.Domain;
 using WRoutes.Core.Routing;
 using WRoutes.Core.Scenarios;
@@ -33,6 +34,7 @@ public partial class MainWindow : Window
     private readonly MemoryLayer _roadsLayer;
     private readonly MemoryLayer _blockedLayer;
     private readonly MemoryLayer _routeLayer;
+    private readonly MemoryLayer _bottleneckLayer;
     private readonly MemoryLayer _markersLayer;
 
     private RoadGraph? _graph;
@@ -58,11 +60,13 @@ public partial class MainWindow : Window
         _roadsLayer = new MemoryLayer { Name = "Дороги" };
         _blockedLayer = new MemoryLayer { Name = "Перекрытия" };
         _routeLayer = new MemoryLayer { Name = "Маршрут" };
+        _bottleneckLayer = new MemoryLayer { Name = "Узкое место" };
         _markersLayer = new MemoryLayer { Name = "Точки" };
 
         map.Layers.Add(_roadsLayer);
         map.Layers.Add(_blockedLayer);
         map.Layers.Add(_routeLayer);
+        map.Layers.Add(_bottleneckLayer);
         map.Layers.Add(_markersLayer);
         MapControl.Map = map;
 
@@ -94,6 +98,12 @@ public partial class MainWindow : Window
         if (!TryParse(cli[index + 1], out var from) || !TryParse(cli[index + 2], out var to))
         {
             return;
+        }
+
+        var convoyIndex = Array.IndexOf(cli, "--convoy");
+        if (convoyIndex > 0 && convoyIndex + 1 < cli.Length)
+        {
+            CountBox.Text = cli[convoyIndex + 1];
         }
 
         // Окно ещё не разложено: считаем после первой раскладки, иначе зум не сработает.
@@ -206,6 +216,8 @@ public partial class MainWindow : Window
         _routeLayer.Features = Array.Empty<IFeature>();
         _markersLayer.Features = Array.Empty<IFeature>();
         _blockedLayer.Features = Array.Empty<IFeature>();
+        _bottleneckLayer.Features = Array.Empty<IFeature>();
+        ConvoyText.Text = string.Empty;
 
         DrawRoads();
         BuildEdgeBoxes();
@@ -595,14 +607,14 @@ public partial class MainWindow : Window
         _markersLayer.DataHasChanged();
     }
 
-    private static IFeature Marker(GeoPoint point, Color color)
+    private static IFeature Marker(GeoPoint point, Color color, double radiusMeters = 60)
     {
         var (x, y) = WorldMercator.FromGeo(point);
         var coordinates = new Coordinate[17];
         for (var i = 0; i < 16; i++)
         {
             var angle = i * Math.PI / 8;
-            coordinates[i] = new Coordinate(x + (60 * Math.Cos(angle)), y + (60 * Math.Sin(angle)));
+            coordinates[i] = new Coordinate(x + (radiusMeters * Math.Cos(angle)), y + (radiusMeters * Math.Sin(angle)));
         }
 
         coordinates[16] = coordinates[0];
@@ -654,6 +666,8 @@ public partial class MainWindow : Window
             RouteTimeText.Text = "Пути нет";
             RouteDistanceText.Text = "—";
             RouteSegmentsText.Text = "—";
+            ConvoyText.Text = string.Empty;
+            DrawBottleneck(null);
             AlternativesList.ItemsSource = null;
             Status("Маршрут не найден: все варианты перекрыты или не проходят по габаритам.");
             return;
@@ -661,7 +675,62 @@ public partial class MainWindow : Window
 
         DrawRoute(route);
         ShowRoute(route);
+        ShowConvoy(scenario, cost, route);
         ShowAlternatives(scenario, cost);
+    }
+
+    /// <summary>Колонна: прибытие последней машины, ожидание и узкое место.</summary>
+    private void ShowConvoy(Scenario scenario, CostModel cost, Route route)
+    {
+        if (_graph is null)
+        {
+            return;
+        }
+
+        var timeline = ConvoyEstimator.Estimate(_graph, route, scenario, cost);
+
+        if (scenario.Vehicle.Count <= 1)
+        {
+            ConvoyText.Text = "Колонна: одна машина";
+            DrawBottleneck(null);
+            return;
+        }
+
+        var bottleneck = timeline.Bottleneck;
+        ConvoyText.Text =
+            $"Колонна {scenario.Vehicle.Count}: прибытие {timeline.Arrival.Minutes:0.0} мин, " +
+            $"ожидание {timeline.Waiting.Minutes:0.0} мин" +
+            (bottleneck is { } b
+                ? $"\nУзкое место: {b.Capacity.Value} авт/ч, {b.Spacing.Value:0} с между машинами"
+                : string.Empty);
+
+        DrawBottleneck(bottleneck);
+    }
+
+    private void DrawBottleneck(Bottleneck? bottleneck)
+    {
+        if (_graph is null || bottleneck is not { } b)
+        {
+            _bottleneckLayer.Features = Array.Empty<IFeature>();
+            _bottleneckLayer.DataHasChanged();
+            return;
+        }
+
+        var line = ToLineString(_graph.Geometry(_graph.Edge(b.Edge)));
+        if (line is null)
+        {
+            return;
+        }
+
+        var feature = new GeometryFeature(line);
+        feature.Styles.Add(new VectorStyle { Line = new Pen(EndColor, 8.0), Fill = null });
+
+        var points = _graph.Geometry(_graph.Edge(b.Edge));
+        var middle = points.Length > 0 ? points[points.Length / 2] : _graph.Position(_graph.Edge(b.Edge).To);
+        var ring = Ring(middle, EndColor, radiusMeters: 180);
+
+        _bottleneckLayer.Features = new[] { feature, ring };
+        _bottleneckLayer.DataHasChanged();
     }
 
     /// <summary>
@@ -696,7 +765,15 @@ public partial class MainWindow : Window
         var height = Parse(HeightBox.Text, 3.0);
         var weight = Parse(WeightBox.Text, 10);
         var speed = Parse(SpeedBox.Text, 60);
-        var vehicle = new Vehicle(Meters.Create(height), Meters.Create(2.5), weight, Kph.Create(speed));
+        var vehicles = Math.Max(1, (int)Math.Round(Parse(CountBox.Text, 1)));
+        var headway = Math.Max(0, Parse(HeadwayBox.Text, 2));
+        var vehicle = new Vehicle(
+            Meters.Create(height),
+            Meters.Create(2.5),
+            weight,
+            Kph.Create(speed),
+            count: vehicles,
+            headway: Seconds.Create(headway));
         var scenario = new Scenario(vehicle) { Load = LoadSlider.Value };
 
         foreach (var index in _blocked)
@@ -801,6 +878,27 @@ public partial class MainWindow : Window
         Diag($"bbox: {minX:0},{minY:0}..{maxX:0},{maxY:0}; " +
              $"viewport: центр {viewport.CenterX:0},{viewport.CenterY:0} res={viewport.Resolution:0.###} " +
              $"ширина {viewport.Width:0} высота {viewport.Height:0}");
+    }
+
+    private static IFeature Ring(GeoPoint point, Color color, double radiusMeters)
+    {
+        var (x, y) = WorldMercator.FromGeo(point);
+        var coordinates = new Coordinate[17];
+        for (var i = 0; i < 16; i++)
+        {
+            var angle = i * Math.PI / 8;
+            coordinates[i] = new Coordinate(x + (radiusMeters * Math.Cos(angle)), y + (radiusMeters * Math.Sin(angle)));
+        }
+
+        coordinates[16] = coordinates[0];
+
+        var feature = new GeometryFeature(new Polygon(new LinearRing(coordinates)));
+        feature.Styles.Add(new VectorStyle
+        {
+            Fill = null,
+            Outline = new Pen(color, 4.0),
+        });
+        return feature;
     }
 
     private static LineString? ToLineString(ReadOnlySpan<GeoPoint> points)

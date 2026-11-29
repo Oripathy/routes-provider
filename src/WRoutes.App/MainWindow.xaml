@@ -45,6 +45,12 @@
                     <TextBlock Text="Скорость, км/ч"/>
                     <TextBox x:Name="SpeedBox" Text="60" Margin="0,2,0,8"/>
 
+                    <TextBlock Text="Машин в колонне"/>
+                    <TextBox x:Name="CountBox" Text="1" Margin="0,2,0,8"/>
+
+                    <TextBlock Text="Интервал в колонне, с"/>
+                    <TextBox x:Name="HeadwayBox" Text="2" Margin="0,2,0,8"/>
+
                     <TextBlock Text="Загруженность дорог"/>
                     <Slider x:Name="LoadSlider" Minimum="0" Maximum="1" Value="0" TickFrequency="0.1" Margin="0,2,0,12"/>
 
@@ -53,6 +59,7 @@
                     <TextBlock x:Name="RouteTimeText" Text="—" FontSize="14"/>
                     <TextBlock x:Name="RouteDistanceText" Text="—"/>
                     <TextBlock x:Name="RouteSegmentsText" Text="—" Margin="0,0,0,8"/>
+                    <TextBlock x:Name="ConvoyText" Text="" TextWrapping="Wrap" Margin="0,0,0,8"/>
                     <TextBlock x:Name="BlockedText" Text="Перекрытий: 0"/>
 
                     <TextBlock Text="Варианты" FontSize="15" FontWeight="Bold" Margin="0,12,0,6"/>
