@@ -96,6 +96,7 @@ public partial class MainWindow : Window
         {
             FitIfPending();
             TryAutoLoadGraph();
+            ApplyViewFromArgs(Environment.GetCommandLineArgs());
         };
         MapControl.SizeChanged += (_, _) => FitIfPending();
         MapControl.Map.Navigator.ViewportChanged += (_, _) => ScheduleViewportRedraw();
@@ -350,6 +351,29 @@ public partial class MainWindow : Window
             LoadGraphFile(candidates[0]);
             return;
         }
+    }
+
+    /// <summary>Показывает заданную точку с заданным зумом: --center lat,lon --zoom 10.</summary>
+    private void ApplyViewFromArgs(string[] cli)
+    {
+        var centerIndex = Array.IndexOf(cli, "--center");
+        if (centerIndex < 0 || centerIndex + 1 >= cli.Length || !TryParse(cli[centerIndex + 1], out var center))
+        {
+            return;
+        }
+
+        var zoom = 10;
+        var zoomIndex = Array.IndexOf(cli, "--zoom");
+        if (zoomIndex > 0 && zoomIndex + 1 < cli.Length)
+        {
+            int.TryParse(cli[zoomIndex + 1], out zoom);
+        }
+
+        zoom = Math.Clamp(zoom, 3, 18);
+        var (x, y) = WorldMercator.FromGeo(center);
+        var resolution = 156543.03392804097 * Math.Cos(center.Lat * Math.PI / 180) / Math.Pow(2, zoom);
+        MapControl.Map.Navigator.CenterOnAndZoomTo(new MPoint(x, y), resolution);
+        Diag($"вид из аргументов: {center.Lat:0.####},{center.Lon:0.####} z{zoom} res={resolution:0.##}");
     }
 
     private void OnSaveScenario(object sender, RoutedEventArgs e)

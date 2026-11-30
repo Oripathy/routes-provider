@@ -21,9 +21,13 @@ if (graphPath is not null)
     }
 
     var fileMb = new FileInfo(graphPath).Length / (1024.0 * 1024.0);
+    GC.Collect();
+    GC.WaitForPendingFinalizers();
+    GC.Collect();
+    var memoryMb = GC.GetTotalMemory(true) / (1024.0 * 1024.0);
     Console.WriteLine(
         $"граф загружен: узлов {loaded.NodeCount}, рёбер {loaded.EdgeCount}, точек геометрии {geometryPoints}, " +
-        $"файл {fileMb:0.0} МБ за {loadWatch.ElapsedMilliseconds} мс");
+        $"файл {fileMb:0.0} МБ за {loadWatch.ElapsedMilliseconds} мс, в памяти {memoryMb:0} МБ");
 
     var loadFrom = Argument(args, "--route-from");
     var loadTo = Argument(args, "--route-to");
