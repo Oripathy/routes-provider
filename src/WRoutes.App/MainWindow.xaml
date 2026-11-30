@@ -3,100 +3,225 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:mapsui="clr-namespace:Mapsui.UI.Wpf;assembly=Mapsui.UI.Wpf"
         Title="WRoutes — маршрутизация жизнеобеспечения"
-        Height="820" Width="1280"
-        Background="#1E1E1E">
-    <DockPanel>
-        <Menu DockPanel.Dock="Top" Background="#2D2D30" Foreground="#E0E0E0">
-            <MenuItem Header="Файл" Foreground="#E0E0E0">
-                <MenuItem Header="Загрузить граф…" Click="OnLoadGraph"/>
-                <Separator/>
-                <MenuItem Header="Загрузить сценарий…" Click="OnLoadScenario"/>
-                <MenuItem Header="Сохранить сценарий…" Click="OnSaveScenario"/>
-                <Separator/>
-                <MenuItem Header="Экспорт маршрута в GeoJSON…" Click="OnExportGeoJson"/>
-                <MenuItem Header="Экспорт вариантов в CSV…" Click="OnExportCsv"/>
-                <MenuItem Header="Экспорт потоков в CSV…" Click="OnExportFlowCsv"/>
-            </MenuItem>
-            <MenuItem Header="Подложка" Foreground="#E0E0E0">
-                <MenuItem Header="Открыть MBTiles…" Click="OnOpenBasemap"/>
-                <MenuItem Header="Убрать подложку" Click="OnRemoveBasemap"/>
-            </MenuItem>
-        </Menu>
+        Height="860" Width="1360"
+        Background="#0F1216"
+        AllowDrop="True"
+        Drop="OnFileDrop">
+    <Window.Resources>
+        <Style TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#C9D2DD"/>
+        </Style>
+        <Style TargetType="TextBox">
+            <Setter Property="Background" Value="#0F1216"/>
+            <Setter Property="Foreground" Value="#E8EDF4"/>
+            <Setter Property="BorderBrush" Value="#2A323D"/>
+            <Setter Property="Padding" Value="6,3"/>
+            <Setter Property="Margin" Value="0,2,0,8"/>
+        </Style>
+        <Style TargetType="Button">
+            <Setter Property="Background" Value="#1E2630"/>
+            <Setter Property="Foreground" Value="#E8EDF4"/>
+            <Setter Property="BorderBrush" Value="#2A323D"/>
+            <Setter Property="Padding" Value="12,6"/>
+            <Setter Property="Margin" Value="0,0,8,0"/>
+        </Style>
+        <Style x:Key="PrimaryButton" TargetType="Button">
+            <Setter Property="Background" Value="#2D7DF6"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="14,8"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+        <Style x:Key="ToolChip" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="#C9D2DD"/>
+            <Setter Property="Background" Value="#1E2630"/>
+            <Setter Property="Padding" Value="10,5"/>
+            <Setter Property="Margin" Value="0,0,6,0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Chip" Background="{TemplateBinding Background}" CornerRadius="6"
+                                BorderThickness="1" BorderBrush="#2A323D" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Chip" Property="Background" Value="#2D7DF6"/>
+                                <Setter TargetName="Chip" Property="BorderBrush" Value="#2D7DF6"/>
+                                <Setter Property="Foreground" Value="White"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Chip" Property="BorderBrush" Value="#4C8DFF"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="Card" TargetType="Border">
+            <Setter Property="Background" Value="#151A21"/>
+            <Setter Property="BorderBrush" Value="#232B36"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Padding" Value="12"/>
+            <Setter Property="Margin" Value="0,0,0,10"/>
+        </Style>
+        <Style x:Key="CardTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="#7C8794"/>
+            <Setter Property="Margin" Value="0,0,0,8"/>
+        </Style>
+    </Window.Resources>
 
-        <ToolBarTray DockPanel.Dock="Top" Background="#2D2D30">
-            <ToolBar Background="#2D2D30">
-                <Button Content="Загрузить граф…" Click="OnLoadGraph" Padding="8,2"/>
-                <Separator/>
-                <RadioButton x:Name="ModeA" Content="Точка А" GroupName="Mode" IsChecked="True" Foreground="White" VerticalAlignment="Center"/>
-                <RadioButton x:Name="ModeB" Content="Точка Б" GroupName="Mode" Foreground="White" VerticalAlignment="Center"/>
-                <RadioButton x:Name="ModeBlock" Content="Перекрыть" GroupName="Mode" Foreground="White" VerticalAlignment="Center"/>
-                <RadioButton x:Name="ModeCapacity" Content="Ёмкость" GroupName="Mode" Foreground="White" VerticalAlignment="Center"/>
-                <Separator/>
-                <Button Content="Маршрут" Click="OnRoute" Padding="8,2"/>
-                <Button Content="Пропускная способность" Click="OnFlow" Padding="8,2"/>
-                <Button Content="Сбросить правки" Click="OnResetBlocked" Padding="8,2"/>
-            </ToolBar>
-        </ToolBarTray>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="52"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="30"/>
+        </Grid.RowDefinitions>
 
-        <StatusBar DockPanel.Dock="Bottom" Background="#2D2D30">
-            <TextBlock x:Name="StatusText" Foreground="#D0D0D0"
-                       Text="Граф не загружен: меню «Файл» → «Загрузить граф…», либо положите файл *.graph.bin в папку data рядом с приложением"/>
-        </StatusBar>
+        <!-- Шапка -->
+        <Border Grid.Row="0" Background="#12161C" BorderBrush="#232B36" BorderThickness="0,0,0,1">
+            <DockPanel Margin="14,0" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="WRoutes" FontSize="17" FontWeight="Bold" Foreground="#E8EDF4"/>
+                    <TextBlock x:Name="GraphNameText" Text="граф не загружен" Margin="12,2,0,0"
+                               Foreground="#7C8794" FontSize="12"/>
+                </StackPanel>
 
-        <Grid>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Button Content="Загрузить граф" Click="OnLoadGraph"/>
+                    <Menu Background="Transparent" VerticalAlignment="Center">
+                        <MenuItem Header="Сценарий" Foreground="#C9D2DD">
+                            <MenuItem Header="Сохранить сценарий…" Click="OnSaveScenario"/>
+                            <MenuItem Header="Загрузить сценарий…" Click="OnLoadScenario"/>
+                        </MenuItem>
+                        <MenuItem Header="Экспорт" Foreground="#C9D2DD">
+                            <MenuItem Header="Маршрут в GeoJSON…" Click="OnExportGeoJson"/>
+                            <MenuItem Header="Варианты в CSV…" Click="OnExportCsv"/>
+                            <MenuItem Header="Потоки в CSV…" Click="OnExportFlowCsv"/>
+                        </MenuItem>
+                        <MenuItem Header="Подложка" Foreground="#C9D2DD">
+                            <MenuItem Header="Открыть MBTiles…" Click="OnOpenBasemap"/>
+                            <MenuItem Header="Убрать подложку" Click="OnRemoveBasemap"/>
+                        </MenuItem>
+                    </Menu>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Рабочая область -->
+        <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="330"/>
                 <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="340"/>
             </Grid.ColumnDefinitions>
 
-            <mapsui:MapControl x:Name="MapControl" Grid.Column="0"/>
+            <ScrollViewer x:Name="PanelScroll" Grid.Column="0" VerticalScrollBarVisibility="Auto" Margin="10,10,0,10">
+                <StackPanel>
+                    <!-- Инструменты -->
+                    <Border Style="{StaticResource Card}">
+                        <StackPanel>
+                            <TextBlock Text="ИНСТРУМЕНТЫ" Style="{StaticResource CardTitle}"/>
+                            <WrapPanel>
+                                <RadioButton x:Name="ModeA" Content="Точка А" GroupName="Mode" IsChecked="True"
+                                             Style="{StaticResource ToolChip}"/>
+                                <RadioButton x:Name="ModeB" Content="Точка Б" GroupName="Mode"
+                                             Style="{StaticResource ToolChip}"/>
+                                <RadioButton x:Name="ModeBlock" Content="Перекрыть" GroupName="Mode"
+                                             Style="{StaticResource ToolChip}"/>
+                                <RadioButton x:Name="ModeCapacity" Content="Ёмкость" GroupName="Mode"
+                                             Style="{StaticResource ToolChip}"/>
+                            </WrapPanel>
+                            <TextBlock Text="Ёмкость участка, авт/ч" Margin="0,8,0,0"/>
+                            <TextBox x:Name="CapacityBox" Text="300"/>
+                            <Button Content="Сбросить правки" Click="OnResetBlocked" Margin="0"/>
+                        </StackPanel>
+                    </Border>
 
-            <ScrollViewer Grid.Column="1" Background="#252526" VerticalScrollBarVisibility="Auto">
-                <StackPanel Margin="12" TextElement.Foreground="#E0E0E0">
+                    <!-- Машина -->
+                    <Border Style="{StaticResource Card}">
+                        <StackPanel>
+                            <TextBlock Text="МАШИНА" Style="{StaticResource CardTitle}"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="10"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="Высота, м"/>
+                                    <TextBox x:Name="HeightBox" Text="3.0"/>
+                                    <TextBlock Text="Скорость, км/ч"/>
+                                    <TextBox x:Name="SpeedBox" Text="60"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Text="Масса, т"/>
+                                    <TextBox x:Name="WeightBox" Text="10"/>
+                                    <TextBlock Text="Машин в колонне"/>
+                                    <TextBox x:Name="CountBox" Text="1"/>
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock Text="Интервал в колонне, с"/>
+                            <TextBox x:Name="HeadwayBox" Text="2"/>
+                            <TextBlock Text="Загруженность дорог"/>
+                            <Slider x:Name="LoadSlider" Minimum="0" Maximum="1" Value="0" TickFrequency="0.1"
+                                    Margin="0,2,0,4"/>
+                        </StackPanel>
+                    </Border>
 
-                    <TextBlock Text="Машина" FontSize="15" FontWeight="Bold" Margin="0,0,0,8"/>
+                    <!-- Результат -->
+                    <Border Style="{StaticResource Card}">
+                        <StackPanel>
+                            <TextBlock Text="РЕЗУЛЬТАТ" Style="{StaticResource CardTitle}"/>
+                            <TextBlock x:Name="RouteTimeText" Text="—" FontSize="28" FontWeight="Bold"
+                                       Foreground="#E8EDF4"/>
+                            <TextBlock x:Name="RouteDistanceText" Text="задайте точки А и Б" Foreground="#7C8794"/>
+                            <TextBlock x:Name="RouteSegmentsText" Text="" Margin="0,2,0,6" Foreground="#7C8794"/>
+                            <TextBlock x:Name="ConvoyText" Text="" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                            <TextBlock x:Name="FlowText" Text="" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                            <TextBlock x:Name="BlockedText" Text="Перекрытий: 0" Foreground="#7C8794"/>
+                            <TextBlock x:Name="CapacityText" Text="Переопределений ёмкости: 0" Foreground="#7C8794"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                <Button Content="Пересчитать" Click="OnRoute" Style="{StaticResource PrimaryButton}"/>
+                                <Button Content="Пропускная способность" Click="OnFlow"/>
+                            </StackPanel>
 
-                    <TextBlock Text="Высота, м"/>
-                    <TextBox x:Name="HeightBox" Text="3.0" Margin="0,2,0,8"/>
+                            <TextBlock Text="ВАРИАНТЫ" Style="{StaticResource CardTitle}" Margin="0,10,0,4"/>
+                            <ListBox x:Name="AlternativesList" Height="110" Background="#0F1216"
+                                     Foreground="#C9D2DD" BorderBrush="#232B36"
+                                     SelectionChanged="OnAlternativeSelected"/>
 
-                    <TextBlock Text="Масса, т"/>
-                    <TextBox x:Name="WeightBox" Text="10" Margin="0,2,0,8"/>
-
-                    <TextBlock Text="Скорость, км/ч"/>
-                    <TextBox x:Name="SpeedBox" Text="60" Margin="0,2,0,8"/>
-
-                    <TextBlock Text="Машин в колонне"/>
-                    <TextBox x:Name="CountBox" Text="1" Margin="0,2,0,8"/>
-
-                    <TextBlock Text="Интервал в колонне, с"/>
-                    <TextBox x:Name="HeadwayBox" Text="2" Margin="0,2,0,8"/>
-
-                    <TextBlock Text="Загруженность дорог"/>
-                    <Slider x:Name="LoadSlider" Minimum="0" Maximum="1" Value="0" TickFrequency="0.1" Margin="0,2,0,12"/>
-
-                    <TextBlock Text="Результат" FontSize="15" FontWeight="Bold" Margin="0,4,0,8"/>
-
-                    <TextBlock x:Name="RouteTimeText" Text="—" FontSize="14"/>
-                    <TextBlock x:Name="RouteDistanceText" Text="—"/>
-                    <TextBlock x:Name="RouteSegmentsText" Text="—" Margin="0,0,0,8"/>
-                    <TextBlock x:Name="ConvoyText" Text="" TextWrapping="Wrap" Margin="0,0,0,8"/>
-                    <TextBlock x:Name="FlowText" Text="" TextWrapping="Wrap" Margin="0,0,0,8"/>
-                    <TextBlock x:Name="BlockedText" Text="Перекрытий: 0"/>
-                    <TextBlock x:Name="CapacityText" Text="Переопределений ёмкости: 0" Margin="0,2,0,8"/>
-                    <TextBlock Text="Ёмкость участка, авт/ч"/>
-                    <TextBox x:Name="CapacityBox" Text="300" Margin="0,2,0,8"/>
-
-                    <TextBlock Text="Варианты" FontSize="15" FontWeight="Bold" Margin="0,12,0,6"/>
-                    <ListBox x:Name="AlternativesList" Height="150" Background="#1E1E1E" Foreground="#E0E0E0"/>
-
-                    <TextBlock Text="Потоки" FontSize="15" FontWeight="Bold" Margin="0,12,0,6"/>
-                    <ListBox x:Name="FlowList" Height="120" Background="#1E1E1E" Foreground="#E0E0E0"/>
-
-                    <TextBlock Text="Подсказка" FontSize="15" FontWeight="Bold" Margin="0,12,0,6"/>
-                    <TextBlock TextWrapping="Wrap" Foreground="#B0B0B0"
-                               Text="Выберите режим и щёлкните по карте: точка А и точка Б задаются по ближайшему перекрёстку, режим «Перекрыть» переключает ближайший участок дороги. Затем нажмите «Маршрут»."/>
+                            <TextBlock Text="ПОТОКИ" Style="{StaticResource CardTitle}" Margin="0,10,0,4"/>
+                            <ListBox x:Name="FlowList" Height="90" Background="#0F1216"
+                                     Foreground="#C9D2DD" BorderBrush="#232B36"/>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
             </ScrollViewer>
+
+            <!-- Карта -->
+            <Grid Grid.Column="1" Margin="10">
+                <mapsui:MapControl x:Name="MapControl"/>
+                <Border x:Name="EmptyState" Background="#0B0E12E6" CornerRadius="10"
+                        HorizontalAlignment="Center" VerticalAlignment="Center" Padding="28">
+                    <StackPanel>
+                        <TextBlock Text="Нет загруженного графа" FontSize="18" FontWeight="SemiBold"
+                                   HorizontalAlignment="Center" Foreground="#E8EDF4"/>
+                        <TextBlock Text="Перетащите сюда файл *.graph.bin или нажмите кнопку" Margin="0,6,0,12"
+                                   HorizontalAlignment="Center" Foreground="#7C8794"/>
+                        <Button Content="Загрузить граф" Click="OnLoadGraph" Style="{StaticResource PrimaryButton}"
+                                HorizontalAlignment="Center" Margin="0"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
         </Grid>
-    </DockPanel>
+
+        <!-- Подсказка -->
+        <Border Grid.Row="2" Background="#12161C" BorderBrush="#232B36" BorderThickness="0,1,0,0">
+            <TextBlock x:Name="StatusText" Margin="14,0" VerticalAlignment="Center" FontSize="12"
+                       Text="Граф не загружен: перетащите *.graph.bin в окно или нажмите «Загрузить граф»"/>
+        </Border>
+    </Grid>
 </Window>

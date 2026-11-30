@@ -87,15 +87,25 @@ public partial class MainWindow : Window
         map.Layers.Add(_bottleneckLayer);
         map.Layers.Add(_markersLayer);
         MapControl.Map = map;
+        UpdateGraphChrome();
+        PanelScroll.ScrollToTop();
 
         MapControl.PreviewMouseLeftButtonDown += (_, e) => _pressPoint = e.GetPosition(MapControl);
         MapControl.PreviewMouseLeftButtonUp += OnMapClick;
+
+        foreach (var box in new[] { HeightBox, WeightBox, SpeedBox, CountBox, HeadwayBox })
+        {
+            box.LostFocus += (_, _) => RecomputeIfReady();
+        }
+
+        LoadSlider.ValueChanged += (_, _) => RecomputeIfReady();
 
         // До раскладки окна вьюпорт равен 0×0, и подгонка под граф не срабатывает.
         MapControl.Loaded += (_, _) =>
         {
             FitIfPending();
             TryAutoLoadGraph();
+            ApplyPointsFromArgs(Environment.GetCommandLineArgs());
             ApplyViewFromArgs(Environment.GetCommandLineArgs());
         };
         MapControl.SizeChanged += (_, _) => FitIfPending();
@@ -351,6 +361,38 @@ public partial class MainWindow : Window
             LoadGraphFile(candidates[0]);
             return;
         }
+    }
+
+    /// <summary>Точки из аргументов: --from lat,lon --to lat,lon — тот же путь, что и клики.</summary>
+    private void ApplyPointsFromArgs(string[] cli)
+    {
+        if (_graph is null)
+        {
+            return;
+        }
+
+        var fromIndex = Array.IndexOf(cli, "--from");
+        var toIndex = Array.IndexOf(cli, "--to");
+        if (fromIndex < 0 || fromIndex + 1 >= cli.Length || toIndex < 0 || toIndex + 1 >= cli.Length)
+        {
+            return;
+        }
+
+        if (!TryParse(cli[fromIndex + 1], out var from) || !TryParse(cli[toIndex + 1], out var to))
+        {
+            return;
+        }
+
+        _from = PathFinder.NearestNode(_graph, from);
+        _to = PathFinder.NearestNode(_graph, to);
+        DrawMarkers();
+        RecomputeIfReady();
+        if (_lastRoute is { } route)
+        {
+            FitToRoute(route);
+        }
+
+        Diag($"точки из аргументов: {_from?.Value} → {_to?.Value}");
     }
 
     /// <summary>Показывает заданную точку с заданным зумом: --center lat,lon --zoom 10.</summary>
@@ -624,6 +666,7 @@ public partial class MainWindow : Window
         FitToGraph();
         TryAutoBasemap(path);
         Status($"Граф: {_graph.NodeCount} узлов, {_graph.EdgeCount} рёбер. Выберите точку А на карте.");
+        UpdateGraphChrome();
         Diag($"загружен граф: рёбер {_graph.EdgeCount}, слоёв {MapControl.Map.Layers.Count}, " +
              $"в roads {(_roadsLayer.Features as System.Collections.ICollection)?.Count}");
     }
@@ -871,9 +914,12 @@ public partial class MainWindow : Window
         }
 
         var node = PathFinder.NearestNode(_graph, geo);
+        var placeTarget = ModeB.IsChecked == true;
         if (ModeA.IsChecked == true)
         {
             _from = node;
+            // Следующий клик логично ставит точку Б — не заставляем переключать режим вручную.
+            ModeB.IsChecked = true;
         }
         else
         {
@@ -882,7 +928,68 @@ public partial class MainWindow : Window
 
         DrawMarkers();
         Status($"Точка {(ModeA.IsChecked == true ? "А" : "Б")}: узел {node.Value}. " +
-               (_from is not null && _to is not null ? "Нажмите «Маршрут»." : "Выберите вторую точку."));
+               (_from is not null && _to is not null ? "Маршрут считается автоматически." : "Выберите вторую точку."));
+
+        RecomputeIfReady();
+
+        if (placeTarget && _lastRoute is { } route)
+        {
+            FitToRoute(route);
+        }
+    }
+
+    /// <summary>Пересчитывает маршрут, когда заданы обе точки: отдельная кнопка не нужна.</summary>
+    private void RecomputeIfReady()
+    {
+        if (_graph is not null && _from is not null && _to is not null)
+        {
+            ComputeRoute();
+        }
+    }
+
+    /// <summary>Перетаскивание файлов в окно: граф и подложка.</summary>
+    private void OnFileDrop(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop))
+        {
+            return;
+        }
+
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] files)
+        {
+            return;
+        }
+
+        foreach (var file in files)
+        {
+            if (file.EndsWith(".mbtiles", StringComparison.OrdinalIgnoreCase))
+            {
+                LoadBasemapFile(file);
+            }
+            else if (file.EndsWith(".bin", StringComparison.OrdinalIgnoreCase))
+            {
+                LoadGraphFile(file);
+            }
+        }
+    }
+
+    /// <summary>Выбор варианта в списке показывает его на карте.</summary>
+    private void OnAlternativeSelected(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (_graph is null)
+        {
+            return;
+        }
+
+        var index = AlternativesList.SelectedIndex;
+        if (index < 0 || index >= _lastAlternatives.Count)
+        {
+            return;
+        }
+
+        var route = _lastAlternatives[index];
+        DrawRoute(route);
+        ShowRoute(route);
     }
 
     private void BuildEdgeBoxes()
@@ -1151,9 +1258,9 @@ public partial class MainWindow : Window
         {
             _routeLayer.Features = Array.Empty<IFeature>();
             _routeLayer.DataHasChanged();
-            RouteTimeText.Text = "Пути нет";
-            RouteDistanceText.Text = "—";
-            RouteSegmentsText.Text = "—";
+            RouteTimeText.Text = "—";
+            RouteDistanceText.Text = "маршрута нет";
+            RouteSegmentsText.Text = string.Empty;
             ConvoyText.Text = string.Empty;
             DrawBottleneck(null);
             _lastAlternatives = Array.Empty<Route>();
@@ -1316,9 +1423,9 @@ public partial class MainWindow : Window
 
     private void ShowRoute(Route route)
     {
-        RouteTimeText.Text = $"Время: {route.Time.Minutes:0.0} мин";
-        RouteDistanceText.Text = $"Расстояние: {route.Distance.Kilometers:0.0} км";
-        RouteSegmentsText.Text = $"Участков: {route.EdgeCount}";
+        RouteTimeText.Text = $"{route.Time.Minutes:0.0} мин";
+        RouteDistanceText.Text = $"{route.Distance.Kilometers:0.0} км";
+        RouteSegmentsText.Text = $"участков: {route.EdgeCount}";
         Status($"Маршрут: {route.Distance.Kilometers:0.0} км за {route.Time.Minutes:0.0} мин.");
     }
 
@@ -1529,6 +1636,15 @@ public partial class MainWindow : Window
         double.TryParse(text.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
             ? value
             : fallback;
+
+    /// <summary>Обновляет шапку и подсказку пустого состояния.</summary>
+    private void UpdateGraphChrome()
+    {
+        EmptyState.Visibility = _graph is null ? Visibility.Visible : Visibility.Collapsed;
+        GraphNameText.Text = _graph is null
+            ? "граф не загружен"
+            : $"{Path.GetFileName(_graphFile)} · {_graph.NodeCount:N0} узлов · {_graph.EdgeCount:N0} рёбер";
+    }
 
     private void Status(string message) => StatusText.Text = message;
 }
