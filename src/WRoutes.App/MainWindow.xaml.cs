@@ -92,7 +92,11 @@ public partial class MainWindow : Window
         MapControl.PreviewMouseLeftButtonUp += OnMapClick;
 
         // До раскладки окна вьюпорт равен 0×0, и подгонка под граф не срабатывает.
-        MapControl.Loaded += (_, _) => FitIfPending();
+        MapControl.Loaded += (_, _) =>
+        {
+            FitIfPending();
+            TryAutoLoadGraph();
+        };
         MapControl.SizeChanged += (_, _) => FitIfPending();
         MapControl.Map.Navigator.ViewportChanged += (_, _) => ScheduleViewportRedraw();
 
@@ -305,6 +309,46 @@ public partial class MainWindow : Window
                 LoadBasemapFile(candidate);
                 return;
             }
+        }
+    }
+
+    /// <summary>
+    /// Ищет готовый граф рядом с приложением: <c>*.graph.bin</c> или <c>graph.bin</c>
+    /// в папке exe и в подпапке <c>data</c>. Так поставка открывается без диалогов.
+    /// </summary>
+    private void TryAutoLoadGraph()
+    {
+        if (_graph is not null)
+        {
+            return;
+        }
+
+        var directories = new[]
+        {
+            AppContext.BaseDirectory,
+            Path.Combine(AppContext.BaseDirectory, "data"),
+        };
+
+        foreach (var directory in directories)
+        {
+            if (!Directory.Exists(directory))
+            {
+                continue;
+            }
+
+            var candidates = Directory.GetFiles(directory, "*.graph.bin")
+                .Concat(Directory.GetFiles(directory, "graph.bin"))
+                .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (candidates.Count == 0)
+            {
+                continue;
+            }
+
+            Status($"Загрузка графа {Path.GetFileName(candidates[0])}…");
+            LoadGraphFile(candidates[0]);
+            return;
         }
     }
 

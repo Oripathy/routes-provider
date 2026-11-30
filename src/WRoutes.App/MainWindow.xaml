@@ -39,7 +39,8 @@
         </ToolBarTray>
 
         <StatusBar DockPanel.Dock="Bottom" Background="#2D2D30">
-            <TextBlock x:Name="StatusText" Foreground="#D0D0D0" Text="Загрузите граф: файл graph.bin или .bin из импорта"/>
+            <TextBlock x:Name="StatusText" Foreground="#D0D0D0"
+                       Text="Граф не загружен: меню «Файл» → «Загрузить граф…», либо положите файл *.graph.bin в папку data рядом с приложением"/>
         </StatusBar>
 
         <Grid>
