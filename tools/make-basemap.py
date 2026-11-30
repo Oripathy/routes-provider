@@ -106,6 +106,19 @@ def main():
         print(f"zoom {zoom}: всего тайлов {downloaded}, сбоев {failed}", flush=True)
 
     connection.commit()
+
+    # Метаданные должны отражать реальные зуммы: приложение (BruTile) берёт диапазон из них
+    # и иначе не запрашивает только что добавленные уровни.
+    actual_min, actual_max = connection.execute(
+        "SELECT MIN(zoom_level), MAX(zoom_level) FROM tiles").fetchone()
+    if actual_min is not None:
+        connection.execute("DELETE FROM metadata WHERE name IN ('minzoom', 'maxzoom')")
+        connection.executemany(
+            "INSERT INTO metadata VALUES (?, ?)",
+            [("minzoom", str(actual_min)), ("maxzoom", str(actual_max))])
+        connection.commit()
+        print(f"metadata: зуммы {actual_min}..{actual_max}", flush=True)
+
     connection.close()
     print(f"готово: {args.out}, тайлов {downloaded}, сбоев {failed}, {total_bytes / 1024 / 1024:.1f} МБ")
 

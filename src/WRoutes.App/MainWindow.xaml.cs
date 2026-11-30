@@ -445,6 +445,18 @@ public partial class MainWindow : Window
         Diag($"вид из аргументов: {center.Lat:0.####},{center.Lon:0.####} z{zoom} res={resolution:0.##}");
     }
 
+    /// <summary>Поле ёмкости нужно только в соответствующем режиме.</summary>
+    private void OnModeChanged(object sender, RoutedEventArgs e)
+    {
+        if (CapacityPanel is null || MapControl is null)
+        {
+            return;
+        }
+
+        CapacityPanel.Visibility = ModeCapacity.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        MapControl.Cursor = System.Windows.Input.Cursors.Cross;
+    }
+
     /// <summary>Перезагружает граф только в пределах текущего вида: память падает до размера области.</summary>
     private void OnLoadVisibleArea(object sender, RoutedEventArgs e)
     {

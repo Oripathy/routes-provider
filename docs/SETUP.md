@@ -232,22 +232,39 @@ python tools\make-basemap.py --bbox "7.39,43.71,7.46,43.77" --zoom 12-16 --out a
 
 ### Сибирский округ: обзор и город в одном файле
 
-Обзор округа и детальные улицы Красноярска собираются в один MBTiles двумя запусками:
+Обзор округа и детальные улицы Красноярска собираются в один MBTiles несколькими запусками:
 
 ```powershell
-python tools\make-basemap.py --bbox "74,50,120,79" --zoom 5-7  --out assets\siberia.mbtiles
+python tools\make-basemap.py --bbox "74,50,120,79" --zoom 5-7 --out assets\siberia.mbtiles
+python tools\make-basemap.py --bbox "74,50,120,79" --zoom 8-8 --out assets\siberia.mbtiles --append
+python tools\make-basemap.py --bbox "74,50,120,62" --zoom 9-9 --out assets\siberia.mbtiles --append
 python tools\make-basemap.py --bbox "92.55,55.88,93.15,56.18" --zoom 10-14 `
+  --out assets\siberia.mbtiles --append
+python tools\make-basemap.py --bbox "92.55,55.88,93.15,56.18" --zoom 15-15 `
+  --out assets\siberia.mbtiles --append
+python tools\make-basemap.py --bbox "92.70,55.96,93.02,56.09" --zoom 16-16 `
+  --out assets\siberia.mbtiles --append
+python tools\make-basemap.py --bbox "92.78,56.00,92.96,56.06" --zoom 17-17 `
   --out assets\siberia.mbtiles --append
 ```
 
-Результат после добавления средних зумов: **5572 тайла, 44,4 МБ, зумы 5–14** — z8 покрыт целиком,
-z9 добавлен по югу округа (север без дорог остаётся на z8). Приложение находит `siberia.mbtiles` рядом
-с `siberia.graph.bin`. Дальше зума 14 город мылится: z15 для одного Красноярска — это ещё
-2750 тайлов (около 20 минут загрузки).
+Итог: **13 497 тайлов, 129 МБ, зумы 5–17**. z8 покрыт целиком, z9 — по югу округа,
+z15–17 — только Красноярск. На z16–17 растровые тайлы уже содержат названия улиц,
+поэтому отдельный слой подписей не нужен.
+
+Важно: при дописывании скрипт обновляет `minzoom`/`maxzoom` в метаданных MBTiles.
+BruTile берёт диапазон оттуда, и без обновления приложение просто не запрашивает новые уровни.
 
 ![Подложка Сибири: Красноярск](screenshots/siberia-basemap.png)
 
+Названия улиц на z17:
+
+![Названия улиц](screenshots/street-names.png)
+
 С графом Сибири (109 МБ) окно открывается за 5,7 с; маршрут по Красноярску — 4,5 км за 8,7 мин.
+
+Размер подложки: 129 МБ за 13,5 тыс. тайлов. Каждый следующий зум на город добавляет
+примерно 20–40 МБ; z17 на весь город был бы уже ~600 МБ, поэтому он ограничен центром.
 
 ## Сборка для заказчика
 

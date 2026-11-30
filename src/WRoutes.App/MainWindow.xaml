@@ -130,16 +130,18 @@
                             <TextBlock Text="ИНСТРУМЕНТЫ" Style="{StaticResource CardTitle}"/>
                             <WrapPanel>
                                 <RadioButton x:Name="ModeA" Content="Точка А" GroupName="Mode" IsChecked="True"
-                                             Style="{StaticResource ToolChip}"/>
+                                             Style="{StaticResource ToolChip}" Checked="OnModeChanged"/>
                                 <RadioButton x:Name="ModeB" Content="Точка Б" GroupName="Mode"
-                                             Style="{StaticResource ToolChip}"/>
+                                             Style="{StaticResource ToolChip}" Checked="OnModeChanged"/>
                                 <RadioButton x:Name="ModeBlock" Content="Перекрыть" GroupName="Mode"
-                                             Style="{StaticResource ToolChip}"/>
+                                             Style="{StaticResource ToolChip}" Checked="OnModeChanged"/>
                                 <RadioButton x:Name="ModeCapacity" Content="Ёмкость" GroupName="Mode"
-                                             Style="{StaticResource ToolChip}"/>
+                                             Style="{StaticResource ToolChip}" Checked="OnModeChanged"/>
                             </WrapPanel>
-                            <TextBlock Text="Ёмкость участка, авт/ч" Margin="0,8,0,0"/>
-                            <TextBox x:Name="CapacityBox" Text="300"/>
+                            <StackPanel x:Name="CapacityPanel" Visibility="Collapsed">
+                                <TextBlock Text="Ёмкость участка, авт/ч" Margin="0,8,0,0"/>
+                                <TextBox x:Name="CapacityBox" Text="300"/>
+                            </StackPanel>
                             <Button Content="Сбросить правки" Click="OnResetBlocked" Margin="0"/>
                         </StackPanel>
                     </Border>
