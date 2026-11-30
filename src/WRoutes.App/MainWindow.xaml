@@ -93,6 +93,10 @@
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                     <Button Content="Загрузить граф" Click="OnLoadGraph"/>
                     <Menu Background="Transparent" VerticalAlignment="Center">
+                        <MenuItem Header="Граф" Foreground="#C9D2DD">
+                            <MenuItem Header="Загрузить видимую область" Click="OnLoadVisibleArea"/>
+                            <MenuItem Header="Загрузить весь граф" Click="OnLoadWholeGraph"/>
+                        </MenuItem>
                         <MenuItem Header="Сценарий" Foreground="#C9D2DD">
                             <MenuItem Header="Сохранить сценарий…" Click="OnSaveScenario"/>
                             <MenuItem Header="Загрузить сценарий…" Click="OnLoadScenario"/>

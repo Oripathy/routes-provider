@@ -22,6 +22,9 @@ var checks = new (string Name, Action Body)[]
 
     ("PBF: узлы, пути и светофоры", PbfChecks.ReadsNodesWaysAndSignals),
     ("Хранилище: сохранение и загрузка", StorageChecks.RoundTripsGraph),
+    ("Срез: только узлы и рёбра внутри области", SliceChecks.KeepsOnlyInsideArea),
+    ("Срез: пустая область отклоняется", SliceChecks.RejectsEmptyArea),
+    ("Срез: границы нормализуются", SliceChecks.NormalizesBounds),
 
     ("Время ребра: скорость, светофоры, загрузка", CostChecks.ComputesEdgeTime),
     ("Время ребра: загруженность замедляет", CostChecks.SlowsDownUnderLoad),

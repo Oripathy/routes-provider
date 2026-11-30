@@ -114,9 +114,36 @@ public partial class MainWindow : Window
         var cli = Environment.GetCommandLineArgs();
         if (cli.Length > 1 && File.Exists(cli[1]))
         {
-            LoadGraphFile(cli[1]);
+            LoadGraphFile(cli[1], ParseBbox(cli));
             ApplyDemoRoute(cli);
         }
+    }
+
+    /// <summary>Разбирает --bbox minLon,minLat,maxLon,maxLat для загрузки области.</summary>
+    private static GraphBounds? ParseBbox(string[] cli)
+    {
+        var index = Array.IndexOf(cli, "--bbox");
+        if (index < 0 || index + 1 >= cli.Length)
+        {
+            return null;
+        }
+
+        var parts = cli[index + 1].Split(',');
+        if (parts.Length != 4)
+        {
+            return null;
+        }
+
+        var values = new double[4];
+        for (var i = 0; i < 4; i++)
+        {
+            if (!double.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out values[i]))
+            {
+                return null;
+            }
+        }
+
+        return GraphBounds.FromCorners(values[1], values[0], values[3], values[2]);
     }
 
     /// <summary>Демонстрационный маршрут из аргументов: graph.bin --route lat,lon lat,lon.</summary>
@@ -358,7 +385,7 @@ public partial class MainWindow : Window
             }
 
             Status($"Загрузка графа {Path.GetFileName(candidates[0])}…");
-            LoadGraphFile(candidates[0]);
+            LoadGraphFile(candidates[0], ParseBbox(Environment.GetCommandLineArgs()));
             return;
         }
     }
@@ -416,6 +443,35 @@ public partial class MainWindow : Window
         var resolution = 156543.03392804097 * Math.Cos(center.Lat * Math.PI / 180) / Math.Pow(2, zoom);
         MapControl.Map.Navigator.CenterOnAndZoomTo(new MPoint(x, y), resolution);
         Diag($"вид из аргументов: {center.Lat:0.####},{center.Lon:0.####} z{zoom} res={resolution:0.##}");
+    }
+
+    /// <summary>Перезагружает граф только в пределах текущего вида: память падает до размера области.</summary>
+    private void OnLoadVisibleArea(object sender, RoutedEventArgs e)
+    {
+        if (_graph is null || _graphFile is null)
+        {
+            Status("Сначала загрузите граф.");
+            return;
+        }
+
+        var extent = MapControl.Map.Navigator.Viewport.ToExtent();
+        var lower = WorldMercator.ToGeo(extent.MinX, extent.MinY);
+        var upper = WorldMercator.ToGeo(extent.MaxX, extent.MaxY);
+        var bounds = GraphBounds.FromCorners(lower.Lat, lower.Lon, upper.Lat, upper.Lon);
+        LoadGraphFile(_graphFile, bounds);
+        Status($"Загружена область {bounds.MinLat:0.###}..{bounds.MaxLat:0.###} с.ш., " +
+               $"{bounds.MinLon:0.###}..{bounds.MaxLon:0.###} в.д.");
+    }
+
+    private void OnLoadWholeGraph(object sender, RoutedEventArgs e)
+    {
+        if (_graphFile is null)
+        {
+            Status("Сначала загрузите граф.");
+            return;
+        }
+
+        LoadGraphFile(_graphFile);
     }
 
     private void OnSaveScenario(object sender, RoutedEventArgs e)
@@ -631,11 +687,11 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Загружает граф из файла и готовит карту. Вынесено ради запуска из командной строки.</summary>
-    public void LoadGraphFile(string path)
+    public void LoadGraphFile(string path, GraphBounds? bounds = null)
     {
         try
         {
-            _graph = GraphStore.Load(path);
+            _graph = GraphStore.Load(path, bounds);
             _graphFile = path;
         }
         catch (CoreException error)
@@ -665,7 +721,9 @@ public partial class MainWindow : Window
         BuildEdgeBoxes();
         FitToGraph();
         TryAutoBasemap(path);
-        Status($"Граф: {_graph.NodeCount} узлов, {_graph.EdgeCount} рёбер. Выберите точку А на карте.");
+        var area = bounds is null ? "весь граф" : "область";
+        Status($"Загружен {area}: {_graph.NodeCount} узлов, {_graph.EdgeCount} рёбер. Выберите точку А на карте.");
+        Diag($"память графа: {GC.GetTotalMemory(false) / (1024 * 1024):0} МБ, узлов {_graph.NodeCount}, рёбер {_graph.EdgeCount}");
         UpdateGraphChrome();
         Diag($"загружен граф: рёбер {_graph.EdgeCount}, слоёв {MapControl.Map.Layers.Count}, " +
              $"в roads {(_roadsLayer.Features as System.Collections.ICollection)?.Count}");

@@ -152,7 +152,14 @@ public static class GraphStore
         return output.ToArray();
     }
 
-    public static RoadGraph Load(string path)
+    public static RoadGraph Load(string path) => Load(path, null);
+
+    /// <summary>
+    /// Загружает весь граф или только область: узлы внутри прямоугольника и рёбра,
+    /// у которых оба конца попали внутрь. Остальные рёбра разбираются, но не материализуются,
+    /// поэтому память зависит от площади области, а не от размера файла.
+    /// </summary>
+    public static RoadGraph Load(string path, GraphBounds? bounds)
     {
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20);
 
@@ -201,9 +208,20 @@ public static class GraphStore
         offset += nodeCount;
 
         var builder = new RoadGraphBuilder();
+        var remap = new int[nodeCount];
+        var keptNodes = 0;
         for (var i = 0; i < nodeCount; i++)
         {
-            builder.AddNode(GeoPoint.Create(nodesLat[i] / CoordinateScale, nodesLon[i] / CoordinateScale), signals[i]);
+            var lat = nodesLat[i] / CoordinateScale;
+            var lon = nodesLon[i] / CoordinateScale;
+            if (bounds is { } area && !area.Contains(lat, lon))
+            {
+                remap[i] = -1;
+                continue;
+            }
+
+            remap[i] = keptNodes++;
+            builder.AddNode(GeoPoint.Create(lat, lon), signals[i]);
         }
 
         var from = ReadIntColumn(span, ref offset, edgeCount);
@@ -219,15 +237,15 @@ public static class GraphStore
         var weight = ReadUShortColumn(span, ref offset, edgeCount);
         var points = ReadUShortColumn(span, ref offset, edgeCount);
 
-        var allPoints = new GeoPoint[geometryCount];
-        var pointIndex = 0;
+        var geometry = new List<GeoPoint>(16);
+        var keptEdges = 0;
 
         for (var i = 0; i < edgeCount; i++)
         {
             var count = points[i];
-            var start = pointIndex;
             var currentLat = 0;
             var currentLon = 0;
+            geometry.Clear();
 
             for (var k = 0; k < count; k++)
             {
@@ -244,12 +262,22 @@ public static class GraphStore
                     currentLon += ReadZigZag(span, ref offset);
                 }
 
-                allPoints[pointIndex++] = GeoPoint.Create(currentLat / CoordinateScale, currentLon / CoordinateScale);
+                // Геометрию копим только для нужных рёбер: остальные достаточно пропустить.
+                if (remap[from[i]] >= 0 && remap[to[i]] >= 0)
+                {
+                    geometry.Add(GeoPoint.Create(currentLat / CoordinateScale, currentLon / CoordinateScale));
+                }
             }
 
+            if (remap[from[i]] < 0 || remap[to[i]] < 0)
+            {
+                continue;
+            }
+
+            keptEdges++;
             builder.AddEdge(
-                new NodeId(from[i]),
-                new NodeId(to[i]),
+                new NodeId(remap[from[i]]),
+                new NodeId(remap[to[i]]),
                 Meters.Create(length[i]),
                 Kph.Create(speed[i]),
                 lanes[i],
@@ -259,12 +287,17 @@ public static class GraphStore
                 weight[i] == 0 ? null : weight[i] / 10.0,
                 (RoadClass)classes[i],
                 (EdgeFlags)flags[i],
-                allPoints.AsSpan(start, count));
+                System.Runtime.InteropServices.CollectionsMarshal.AsSpan(geometry));
         }
 
         if (offset != span.Length)
         {
             throw new CoreException(ErrorCode.InvalidScenario, "файл графа: лишние данные после геометрии");
+        }
+
+        if (bounds is not null && keptEdges == 0)
+        {
+            throw new CoreException(ErrorCode.InvalidScenario, "в выбранной области нет дорог");
         }
 
         return builder.Build();
