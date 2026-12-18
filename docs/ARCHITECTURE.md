@@ -307,7 +307,7 @@ public static class ConvoyEstimator
 | Граф | `Vec` + индексы, без `petgraph` | CSR-массивы, структура `Edge` |
 | Очередь приоритетов | `BinaryHeap` с уменьшением ключа | `PriorityQueue` + ленивое удаление |
 | Хранение графа | rkyv | Brotli + JSON (MessagePack — по замеру) |
-| Карта | MapLibre + PMTiles (JS) | Mapsui + MBTiles (всё на C#) |
+| Карта | MapLibre + PMTiles (JS) | MapLibre Native + maplibre-native-ffi (C#, офлайн-тайлы) |
 | UI | Tauri / egui | WPF + XAML |
 | Сборка | cargo | dotnet build/publish |
 | Тесты | `#[test]` | консольные проверки (свой раннер, без пакетов) |
@@ -332,7 +332,7 @@ public static class ConvoyEstimator
 
 | Риск | Что делаем |
 |---|---|
-| .NET 7 на машине — вне поддержки | ставим .NET 8 LTS локально (`dotnet-install.ps1` в `.dotnet`, без администратора) |
+| .NET 7 был вне поддержки | решено: проект на .NET 10, SDK 10.0.405 локально в `.tools\dotnet10` |
 | NuGet требует сети, песочница её не пропускает | restore один раз с полным доступом, пакеты кэшируются в `.nuget` проекта; `api.nuget.org` в этой сети недоступен — источник переключён на v2-фид |
 | `dotnet test` выбирает x86-хост, а установлена только x64-среда | проверки вынесены в консольный раннер; xUnit вернём, когда будет полный SDK |
 | Пустые `maxheight` в OSM | классовые дефолты + пометка «не подтверждено» + ручной ввод |
