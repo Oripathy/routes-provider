@@ -3,6 +3,7 @@
   <ItemGroup>
     <ProjectReference Include="..\WRoutes.Core\WRoutes.Core.csproj" />
     <ProjectReference Include="..\WRoutes.Data\WRoutes.Data.csproj" />
+    <ProjectReference Include="..\..\vendor\Maplibre.NativeFfi\Maplibre.NativeFfi.csproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -12,13 +13,23 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net7.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <Version>0.1.0</Version>
     <Product>WRoutes</Product>
     <Description>Маршрутизация жизнеобеспечения: маршрут, колонна, пропускная способность</Description>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <MaplibreNativeCInstallDir Condition="'$(MaplibreNativeCInstallDir)' == ''">$(MSBuildThisFileDirectory)..\..\.tools\maplibre-native-c\maplibre-native-c-windows-x64</MaplibreNativeCInstallDir>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Content Include="$(MaplibreNativeCInstallDir)\bin\*.dll">
+      <Link>%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+      <CopyToPublishDirectory>Always</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
 
 </Project>

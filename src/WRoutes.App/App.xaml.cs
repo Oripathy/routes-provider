@@ -19,6 +19,12 @@ public partial class App : Application
         DispatcherUnhandledException += OnDispatcherUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += (_, args) => Log(args.ExceptionObject as Exception);
         Log(new Exception("startup ok"));
+
+        Window window = e.Args.Contains("--native-probe")
+            ? new MapHost.MapProbeWindow()
+            : new MainWindow();
+        MainWindow = window;
+        window.Show();
     }
 
     private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)

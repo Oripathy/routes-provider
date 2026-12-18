@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+    <PackageId>Maplibre.NativeFfi</PackageId>
+    <Description>Low-level .NET bindings for the MapLibre Native C API.</Description>
+    <Authors>MapLibre</Authors>
+    <PackageLicenseExpression>BSD-2-Clause</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/maplibre/maplibre-native-ffi</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/maplibre/maplibre-native-ffi</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- Generated members carry only the docs their C declarations have. -->
+    <NoWarn>$(NoWarn);0649;1573;1591</NoWarn>
+    <RootNamespace>Maplibre.NativeFfi</RootNamespace>
+    <AssemblyName>Maplibre.NativeFfi</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <None
+      Include="$(SbomPath)"
+      Pack="true"
+      PackagePath="sbom/maplibre-native-ffi.cdx.json"
+    />
+    <None Include="../../README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>Maplibre.NativeFfi.Tests</_Parameter1>
+    </AssemblyAttribute>
+  </ItemGroup>
+</Project>
