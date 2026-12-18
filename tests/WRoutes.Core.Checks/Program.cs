@@ -25,6 +25,9 @@ var checks = new (string Name, Action Body)[]
     ("Срез: только узлы и рёбра внутри области", SliceChecks.KeepsOnlyInsideArea),
     ("Срез: пустая область отклоняется", SliceChecks.RejectsEmptyArea),
     ("Срез: границы нормализуются", SliceChecks.NormalizesBounds),
+    ("GeoJSON: точка в порядке [долгота, широта]", GeoJsonChecks.PointUsesLonLatOrder),
+    ("GeoJSON: линия и коллекция", GeoJsonChecks.LineAndCollectionAreValidJson),
+    ("GeoJSON: формат не зависит от культуры", GeoJsonChecks.FormattingIsCultureIndependent),
 
     ("Время ребра: скорость, светофоры, загрузка", CostChecks.ComputesEdgeTime),
     ("Время ребра: загруженность замедляет", CostChecks.SlowsDownUnderLoad),

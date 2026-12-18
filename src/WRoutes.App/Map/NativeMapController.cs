@@ -423,8 +423,10 @@ public sealed class NativeMapController : IAsyncDisposable
                 },
             }
         );
-        map.Discarding.SetStyle(new JsonDocument.Url(styleUrl));
-        ShowStatus("Loading the style…");
+        map.Discarding.SetStyle(styleUrl.TrimStart().StartsWith('{')
+            ? new JsonDocument.Text(styleUrl)
+            : new JsonDocument.Url(styleUrl));
+        ShowStatus("Загрузка стиля…");
         Retarget();
     }
 

@@ -1,4 +1,4 @@
-# Архитектура: C# (.NET 8 LTS + WPF + Mapsui)
+# Архитектура: C# (.NET 10 + WPF + MapLibre Native)
 
 Приложение для организации жизнеобеспечения населения в безопасном районе: маршрутизация
 с ограничениями (высота, разрушения, светофоры, повороты), пропускная способность и время
@@ -11,7 +11,7 @@
 49 проверок зелёные. Итерация 7 сделана: self-contained сборка (`publish.cmd`, 74 МБ одним
 файлом), офлайн-подложка из MBTiles для Монако и Сибирского округа (`tools/make-basemap.py`,
 1590 тайлов на 16,8 МБ) и ускорение графа — 1035 МБ → 109 МБ, загрузка 15,4 с → 3,3 с.
-Регион — Российская Федерация; проверено на Сибирском федеральном округе.
+Итерация 8: карта переведена на **MapLibre Native** (официальный `maplibre-native-ffi`, свой WPF-хост через `HwndHost`), офлайн-векторные тайлы OpenFreeMap (Красноярск z0–14, обзор СФО z0–8, ~53 МБ), клики/перекрытия/ёмкости/поток/маркеры — GeoJSON-слои; Mapsui и BruTile удалены, 60 проверок. Регион — Российская Федерация; проверено на Сибирском федеральном округе.
 
 Предыдущая версия на Rust сохранена в `legacy/rust-spike/` — как справка по модели домена,
 не как рабочий код.
@@ -267,17 +267,19 @@ public static class ConvoyEstimator
 
 ## 6. WRoutes.App (WPF)
 
-- `MainWindow` — карта (`Mapsui.Wpf.MapControl`) и боковая панель.
-- `MapService` — подключение MBTiles (`BruTile.MbTiles`) как офлайн-подложки, слои: маршрут,
-  альтернативы, перекрытия, узкие места, точки A/B.
-- `MapInteraction` — режимы «точка A», «точка B», «разрушить дорогу»; клик ищет ближайшее ребро
-  в радиусе 30 м и подсвечивает его.
-- ViewModel-и: `VehicleViewModel` (габариты, колонна), `ScenarioViewModel` (перекрытия, ёмкости,
-  загрузка), `ResultsViewModel` (маршрут, таймлайн, узкие места).
-- Пересчёт — при изменении параметра, с задержкой 250 мс и `CancellationToken`; тяжёлый расчёт
-  в `Task.Run`, UI не блокируется.
-- Пустое состояние: «загрузите регион», а не пустая карта.
-
+- `MainWindow` — боковая панель WPF (инструменты, машина, результат, варианты, потоки) и карта
+  `NativeMapView` (HwndHost с дочерним Win32-окном MapLibre Native).
+- `MapHost/NativeMapController` — жизненный цикл карты: `RuntimeHandle`/`MapHandle`, Vulkan/D3D12/OpenGL,
+  привязка к окну (`AttachTargetAsync`), кадры по требованию, `GestureRecognizer`, камера.
+- `MapHost/NativeMapView` — ввод (мышь, колесо, касания, клавиши), определение короткого клика.
+- Слои WRoutes — GeoJSON-источники `wr-route`, `wr-blocked`, `wr-capacity`, `wr-flow`,
+  `wr-bottleneck`, `wr-markers` и line/circle-слои, создаются после `MapStyleLoaded`; данные
+  обновляются `SetGeoJsonSourceDataAsync`. GeoJSON собирает `WRoutes.Core.Geo.GeoJsonBuilder`.
+- Стиль карты — `map/style.template.json` (OpenFreeMap liberty) с подстановкой абсолютных
+  `file://`-путей к `tiles/`, `glyphs/`, `sprites/`; fallback — онлайн-стиль (`WR_MAP_STYLE`).
+- Клик: `LatLngsForPixels` → `GeoPoint` → `PathFinder.NearestNode` / ближайшее ребро; срез графа —
+  по `LatLngBoundsForCameraAsync`.
+- Стиль и слои передаются через `NativeMapController`; граф и расчёты остаются в `WRoutes.Core`.
 ## 7. WRoutes.Import
 
 `dotnet run --project src/WRoutes.Import -- --pbf region.osm.pbf --out assets/graph.bin`
@@ -290,8 +292,8 @@ public static class ConvoyEstimator
 | Пакет | Зачем | Когда |
 |---|---|---|
 | — (свой декодер) | чтение `.osm.pbf` | итерация 1, сделано |
-| `Mapsui.Wpf`, `BruTile.MbTiles` | карта и офлайн-подложка | итерация 3 |
-| `CommunityToolkit.Mvvm` | MVVM без ручного `INotifyPropertyChanged` | итерация 3 |
+| `Maplibre.NativeFfi` (вендорен) + `maplibre-native-c.dll` | карта: векторные тайлы, подписи, стили | итерация 8 |
+| OpenFreeMap (стиль liberty, данные OSM/OpenMapTiles) | офлайн-набор карты | итерация 8 |
 | — (без пакетов) | проверки: свой раннер в `tests/WRoutes.Core.Checks` | итерация 2 |
 | `BenchmarkDotNet` | замеры маршрута и потока | итерация 5+ |
 | `MessagePack` | бинарный кэш графа | если JSON окажется медленным |

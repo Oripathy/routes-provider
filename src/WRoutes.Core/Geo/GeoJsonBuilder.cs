@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text;
 using WRoutes.Core.Units;
 
-namespace WRoutes.App.MapHost;
+namespace WRoutes.Core.Geo;
 
 /// <summary>Сборка GeoJSON для слоёв MapLibre: координаты в WGS84, порядок [долгота, широта].</summary>
 public static class GeoJsonBuilder

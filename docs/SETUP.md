@@ -4,18 +4,14 @@
 
 | Компонент | Где | Версия |
 |---|---|---|
-| .NET SDK | `C:\Program Files\dotnet` | 7.0.410 |
-| .NET Runtime | там же | 7.0.20 |
-| Windows Desktop Runtime (WPF) | там же | 7.0.20 |
+| .NET SDK 10 | `.tools\dotnet10` (локально) | 10.0.405 |
+| .NET Runtime / Windows Desktop | там же | 10.0.16 |
+| .NET 7 (старый) | `C:\Program Files\dotnet` | 7.0.410 |
 
-**Важно:** .NET 7 вне поддержки (EOL с мая 2024). Проект собран на нём, потому что это то, что
-установлено. Для .NET 8 LTS достаточно поставить SDK локально и поменять `TargetFramework`:
-
-```powershell
-Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile .\dotnet-install.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File .\dotnet-install.ps1 -Channel 8.0 -InstallDir <проект>\.dotnet
-```
-
+**Важно:** проект переведён на **.NET 10** (его требует `Maplibre.NativeFfi`). SDK 10 поставлен
+локально в `.tools\dotnet10` и в систему не устанавливался; для сборки нужен .NET 10 SDK.
+Запуск из исходников: задать `DOTNET_ROOT=.tools\dotnet10` или собрать self-contained через
+`publish.cmd`. Старый .NET 7 в системе остался, но проектом больше не используется.
 ## Важно: сборка требует полного доступа
 
 `dotnet build` проектов с межпроектными ссылками **внутри песочницы молча завершается ошибкой**
@@ -66,19 +62,22 @@ dotnet run --project src/WRoutes.Import -- --graph assets\graph.bin `
 ## Приложение
 
 ```powershell
-src\WRoutes.App\bin\Debug\net7.0-windows\WRoutes.App.exe [путь к graph.bin]
+src\WRoutes.App\bin\Debug\net10.0-windows\WRoutes.App.exe [путь к graph.bin]
 dotnet run --project src/WRoutes.App
 ```
 
 Граф можно не выбирать вручную: приложение ищет *.graph.bin или graph.bin рядом с собой —
-в папке exe и в подпапке data — и открывает первый найденный. Подложка (`<имя графа>.mbtiles`
-или `basemap.mbtiles`) подхватывается из той же папки. Именно так собрана поставка: граф Сибири
-и подложка лежат в data, поэтому при запуске сразу видна карта округа.
+в папке exe и в подпапке data — и открывает первый найденный.
 
-Интерфейс: шапка с именем графа и меню «Сценарий», «Экспорт», «Подложка»; слева карточки
+Карта — **MapLibre Native** (векторные тайлы, подписи, стили). Офлайн-набор лежит в папке `map`
+рядом с exe: `style.template.json`, `tiles/`, `glyphs/`, `sprites/` (данные OpenStreetMap через
+OpenFreeMap, схема OpenMapTiles). Если набора нет, приложение берёт онлайн-стиль OpenFreeMap;
+свой стиль или URL можно задать переменной `WR_MAP_STYLE`. Слои маршрута, перекрытий, ёмкостей,
+потока и маркеров рисуются в том же рендерере как GeoJSON-источники (данные — из `WRoutes.Core`).
+
+Интерфейс: шапка с именем графа и меню «Граф», «Сценарий», «Экспорт»; слева карточки
 «Инструменты», «Машина», «Результат»; остальное место занимает карта. Два клика по карте ставят
-точку А и точку Б — после второй маршрут считается сам и карта подъезжает к нему. Файл графа или
-подложки можно перетащить в окно. «Сбросить правки» убирает перекрытия и переопределения ёмкости.
+точку А и точку Б — после второй маршрут считается сам и карта подъезжает к нему. Файл графа можно перетащить в окно. «Сбросить правки» убирает перекрытия и переопределения ёмкости.
 
 ![Интерфейс](screenshots/ui-redesign.png)
 
@@ -94,7 +93,7 @@ dotnet run --project src/WRoutes.App
 Демонстрационный маршрут и зум к нему:
 
 ```powershell
-src\WRoutes.App\bin\Debug\net7.0-windows\WRoutes.App.exe .tools\data\siberian.graph.bin `
+src\WRoutes.App\bin\Debug\net10.0-windows\WRoutes.App.exe .tools\data\siberian.graph.bin `
   --route 56.0100,92.8500 56.0300,92.8900
 ```
 
@@ -107,7 +106,7 @@ src\WRoutes.App\bin\Debug\net7.0-windows\WRoutes.App.exe .tools\data\siberian.gr
 Для демонстрации есть флаг `--convoy 20`:
 
 ```powershell
-src\WRoutes.App\bin\Debug\net7.0-windows\WRoutes.App.exe .tools\data\siberian.graph.bin `
+src\WRoutes.App\bin\Debug\net10.0-windows\WRoutes.App.exe .tools\data\siberian.graph.bin `
   --route 56.0100,92.8500 56.0300,92.8900 --convoy 20
 ```
 
@@ -123,7 +122,7 @@ src\WRoutes.App\bin\Debug\net7.0-windows\WRoutes.App.exe .tools\data\siberian.gr
 Флаг `--flow` считает поток сразу после демонстрационного маршрута:
 
 ```powershell
-src\WRoutes.App\bin\Debug\net7.0-windows\WRoutes.App.exe .tools\data\monaco.graph.bin `
+src\WRoutes.App\bin\Debug\net10.0-windows\WRoutes.App.exe .tools\data\monaco.graph.bin `
   --route 43.7384,7.4246 43.7270,7.4190 --flow
 ```
 
@@ -147,7 +146,7 @@ src\WRoutes.App\bin\Debug\net7.0-windows\WRoutes.App.exe .tools\data\monaco.grap
 То же самое из командной строки, без диалогов:
 
 ```powershell
-src\WRoutes.App\bin\Debug\net7.0-windows\WRoutes.App.exe .tools\data\monaco.graph.bin `
+src\WRoutes.App\bin\Debug\net10.0-windows\WRoutes.App.exe .tools\data\monaco.graph.bin `
   --route 43.7384,7.4246 43.7270,7.4190 `
   --export .tools\tmp\route.geojson --save-scenario .tools\tmp\scenario.json
 ```
@@ -208,100 +207,50 @@ dotnet run --project tests\WRoutes.Core.Checks
 декодером (protobuf wire-формат и zlib из стандартной библиотеки). Mapsui и BruTile появятся
 на итерации 3.
 
-## Подложка (офлайн-карта)
+## Карта: MapLibre Native и офлайн-тайлы
 
-Тайлы собираются в MBTiles один раз, дальше приложение читает их с диска — сеть не нужна.
+Рендер — `maplibre-native-ffi` (MapLibre Native / mln-rs), биндинг `Maplibre.NativeFfi` вендорен
+в `vendor/Maplibre.NativeFfi` (BSD-2), нативные DLL — в
+`.tools\maplibre-native-c\maplibre-native-c-windows-x64\bin` (свойство `MaplibreNativeCInstallDir`
+в `WRoutes.App.csproj`). Подробности и ход работ — `docs/MAPLIBRE_NATIVE.md`.
 
-```powershell
-python tools\make-basemap.py --bbox "7.39,43.71,7.46,43.77" --zoom 12-16 --out assets\monaco.mbtiles
-```
-
-Скрипт берёт растровые тайлы OSM (зеркало `tile.openstreetmap.de`), складывает в SQLite-файл
-схемы MBTiles и пишет атрибуцию. Для Монако это 309 тайлов и 3,3 МБ. Официальный
-`tile.openstreetmap.org` на массовую загрузку отвечает 403 — скрипт это распознаёт по типу
-содержимого и не сохраняет страницы блокировки.
-
-Приложение ищет подложку рядом с графом: `basemap.mbtiles` или `<имя графа>.mbtiles`
-(для `monaco.graph.bin` — `monaco.mbtiles`). Меню «Подложка» позволяет открыть любой файл
-или убрать слой.
-
-![Подложка OSM](screenshots/basemap.png)
-
-Ограничения: тайлы растровые, глубже максимального зума карта мылится; подложка привязана
-к конкретному файлу MBTiles, поэтому для нового региона её нужно собрать заново.
-
-### Сибирский округ: обзор и город в одном файле
-
-Обзор округа и детальные улицы Красноярска собираются в один MBTiles несколькими запусками:
+Офлайн-набор собирается скриптом (OpenFreeMap: OpenMapTiles-схема + стиль liberty):
 
 ```powershell
-python tools\make-basemap.py --bbox "74,50,120,79" --zoom 5-7 --out assets\siberia.mbtiles
-python tools\make-basemap.py --bbox "74,50,120,79" --zoom 8-8 --out assets\siberia.mbtiles --append
-python tools\make-basemap.py --bbox "74,50,120,62" --zoom 9-9 --out assets\siberia.mbtiles --append
-python tools\make-basemap.py --bbox "92.55,55.88,93.15,56.18" --zoom 10-14 `
-  --out assets\siberia.mbtiles --append
-python tools\make-basemap.py --bbox "92.55,55.88,93.15,56.18" --zoom 15-15 `
-  --out assets\siberia.mbtiles --append
-python tools\make-basemap.py --bbox "92.70,55.96,93.02,56.09" --zoom 16-16 `
-  --out assets\siberia.mbtiles --append
-python tools\make-basemap.py --bbox "92.78,56.00,92.96,56.06" --zoom 17-17 `
-  --out assets\siberia.mbtiles --append
+python tools\fetch_vector_map.py --bbox "92.55,55.88,93.15,56.18" --zoom 0-14 --out assets\map
+python tools\fetch_vector_map.py --bbox "74,50,120,79" --zoom 0-8 --out assets\map
 ```
 
-Итог: **13 497 тайлов, 129 МБ, зумы 5–17**. z8 покрыт целиком, z9 — по югу округа,
-z15–17 — только Красноярск. На z16–17 растровые тайлы уже содержат названия улиц,
-поэтому отдельный слой подписей не нужен.
+Первый запуск — город (968 тайлов), второй — обзор округа (2508 тайлов); вместе ~53 МБ:
+`tiles/{z}/{x}/{y}.pbf`, `glyphs/<NotoSans...>/<range>.pbf` (латиница, кириллица, пунктуация),
+`sprites/ofm.*`, `style.template.json`. Скрипт идемпотентен: уже скачанные тайлы пропускаются,
+неудачные можно добрать повторным запуском (в этой среде 10 тайлов z8 не скачались — на обзоре
+это незаметно). Данные — OpenFreeMap `20261214_190122_pt`, лицензия ODbL, атрибуция
+OpenFreeMap/OpenMapTiles/OSM уже в стиле и на карте.
 
-Важно: при дописывании скрипт обновляет `minzoom`/`maxzoom` в метаданных MBTiles.
-BruTile берёт диапазон оттуда, и без обновления приложение просто не запрашивает новые уровни.
-
-![Подложка Сибири: Красноярск](screenshots/siberia-basemap.png)
-
-Названия улиц на z17:
-
-![Названия улиц](screenshots/street-names.png)
-
-С графом Сибири (109 МБ) окно открывается за 5,7 с; маршрут по Красноярску — 4,5 км за 8,7 мин.
-
-Размер подложки: 129 МБ за 13,5 тыс. тайлов. Каждый следующий зум на город добавляет
-примерно 20–40 МБ; z17 на весь город был бы уже ~600 МБ, поэтому он ограничен центром.
-
+Приложение подставляет в шаблон стиля абсолютные `file://`-пути (тайлы, глифы, спрайты),
+поэтому папка `map` должна лежать рядом с exe (её копирует сборка). Переменная `WR_MAP_STYLE`
+позволяет подменить стиль URL или JSON-строкой. При наличии `map` сетевые запросы не нужны.
+Старая растровая схема (MBTiles + `tools/make-basemap.py`) приложением больше не используется
+и оставлена как история.
 ## Сборка для заказчика
 
 ```cmd
-publish.cmd            :: dist\WRoutes-exe    — exe + нативные библиотеки рядом (рекомендуется)
-publish.cmd folder     :: dist\WRoutes        — полная self-contained папка
-publish.cmd onefile    :: dist\WRoutes-single — один exe с распаковкой во временную папку
+publish.cmd            :: dist\WRoutes-exe    — self-contained exe + нативные DLL + папка map
+publish.cmd folder     :: dist\WRoutes-folder — то же без single-file (много файлов)
 ```
 
-| Вариант | Размер | Файлов | Особенности |
-|---|---|---|---|
-| `publish.cmd` | exe 66 МБ, папка ~86 МБ | 9 | **ничего не распаковывает** — самый надёжный |
-| `publish.cmd folder` | 156 МБ | 266 | тоже без распаковки, но много файлов |
-| `publish.cmd onefile` | 74,9 МБ | 1 | нужен доступный `%TEMP%`: при первом старте распаковывает нативные библиотеки |
-
-Все сборки **self-contained**: на машине заказчика .NET не нужен, только Windows x64.
-Готовый архив для передачи — `dist\WRoutes-exe.zip` (с графом Сибири и подложкой).
-
-**Почему onefile иногда «молча не запускается».** Это WinExe без консоли: если упаковщику
-не удалось создать папку распаковки (`Failed to create default extraction directory ... code 5`),
-приложение завершается до появления окна и ничего не показывает. Причины на стороне машины:
-закрытый или переполненный `%TEMP%`, политика, антивирус. Диагностика — запустить из
-командной строки: `WRoutes.App.exe` напечатает ошибку упаковщика. Лечится либо переменной
-`DOTNET_BUNDLE_EXTRACT_BASE_DIR`, либо сборкой `publish.cmd` без распаковки:
-
-```powershell
-$env:DOTNET_BUNDLE_EXTRACT_BASE_DIR = "$env:LOCALAPPDATA\WRoutes"
-.\WRoutes.App.exe
-```
-
-Граф (`graph.bin`) в поставку не входит: приложение открывает его кнопкой «Загрузить граф…»
-или аргументом командной строки. Для Сибирского округа это отдельный файл на 109 МБ,
-рядом кладётся `siberia.mbtiles` (16,8 МБ); для города — десятки килобайт.
-
-Проверено: вариант `dist\WRoutes-exe` запускается без переменных окружения и с графом Монако,
-и без графа; версия в свойствах файла — 0.1.0.
-
+- Нужен **.NET 10 SDK** (скрипт берёт `.tools\dotnet10\dotnet.exe`, если он есть, иначе `dotnet`).
+- `publish.cmd` делает self-contained single-file exe (58,6 МБ) с нативными `maplibre-native-c.dll`
+  (18,7 МБ), `dxcompiler.dll` (21,2 МБ) и прочими DLL рядом; офлайн-карта (`map\`, ~53 МБ)
+  копируется из `assets\map`; граф кладётся в `data\` (в поставку не входит).
+- Итог `dist\WRoutes-exe` без графа: ~160 МБ; с графом Сибири — ~270 МБ.
+- Self-contained требует runtime packs .NET 10; в этой среде `api.nuget.org` недоступен из .NET,
+  поэтому они скачаны `curl` в `.tools\local-feed` и restore идёт с `--configfile` на этот фид.
+  На обычной машине с интернетом достаточен обычный `publish.cmd`.
+- На машине заказчика .NET не нужен; нужны Windows x64 и Vulkan/D3D12/OpenGL (проверено на
+  NVIDIA RTX 3050, Vulkan). Граф (`*.graph.bin`) в поставку не входит; для Сибири это файл
+  109 МБ в `data\`.
 ## Производительность графа
 
 Сибирский федеральный округ: 1,63 млн узлов, 4,2 млн рёбер.

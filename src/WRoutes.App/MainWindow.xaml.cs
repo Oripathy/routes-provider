@@ -12,6 +12,7 @@ using WRoutes.Core;
 using WRoutes.Core.Convoy;
 using WRoutes.Core.Domain;
 using WRoutes.Core.Flow;
+using WRoutes.Core.Geo;
 using WRoutes.Core.Routing;
 using WRoutes.Core.Scenarios;
 using WRoutes.Core.Units;
@@ -50,8 +51,7 @@ public partial class MainWindow : Window
         PanelScroll.ScrollToTop();
 
         // Стиль можно переопределить переменной окружения (локальный файл или URL).
-        var style = Environment.GetEnvironmentVariable("WR_MAP_STYLE")
-                    ?? "https://tiles.openfreemap.org/styles/liberty";
+        var style = MapStyleLoader.Resolve(Environment.GetEnvironmentVariable("WR_MAP_STYLE"));
         _controller = new NativeMapController(Dispatcher, style);
         _controller.Clicked += OnNativeClick;
         _controller.StyleLoaded += OnMapStyleLoaded;
@@ -60,6 +60,11 @@ public partial class MainWindow : Window
             if (!string.IsNullOrEmpty(status.Message))
             {
                 Status(status.Message);
+            }
+            else if (StatusText.Text.StartsWith("Loading", StringComparison.OrdinalIgnoreCase)
+                     || StatusText.Text.StartsWith("Загрузка", StringComparison.Ordinal))
+            {
+                Status("Карта загружена.");
             }
         };
         NativeMap.Controller = _controller;
