@@ -14,7 +14,14 @@ public static class MapStyleLoader
     /// Если задан override (URL или JSON) — возвращает его как есть. Иначе ищет
     /// style.template.json в папке map и подставляет в плейсхолдеры file://-пути.
     /// </summary>
-    public static string Resolve(string? overrideStyle)
+    public static string Resolve(string? overrideStyle) => Resolve(false, overrideStyle);
+
+    /// <summary>
+    /// Возвращает стиль карты: override (URL/JSON), иначе локальный шаблон
+    /// (style.dark.template.json для тёмной темы, style.template.json для светлой),
+    /// иначе онлайн-фолбэк.
+    /// </summary>
+    public static string Resolve(bool dark, string? overrideStyle)
     {
         if (!string.IsNullOrWhiteSpace(overrideStyle))
         {
@@ -27,7 +34,16 @@ public static class MapStyleLoader
             return OnlineFallback;
         }
 
-        var templatePath = Path.Combine(directory, "style.template.json");
+        var templatePath = Path.Combine(directory, dark ? "style.dark.template.json" : "style.template.json");
+        if (!File.Exists(templatePath) && dark)
+        {
+            templatePath = Path.Combine(directory, "style.template.json");
+        }
+
+        if (!File.Exists(templatePath))
+        {
+            return OnlineFallback;
+        }
         try
         {
             var baseUri = new Uri(directory + Path.DirectorySeparatorChar).AbsoluteUri.TrimEnd('/');

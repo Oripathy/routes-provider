@@ -142,3 +142,5 @@ Native с .NET-биндингом и своим WPF-хостом (вариант
 1. Причесать мелочи: `--native-probe` оставить как диагностику или убрать; проверить запуск
    на машине без Vulkan (D3D12/OpenGL); проверить поток («Пропускная способность») на срезе.
 2. Финальные скриншоты и обновление README.
+
+- **Тёмная тема**: 	ools/fetch_vector_map.py сохраняет и style.template.json (light, liberty), и style.dark.template.json (OpenFreeMap dark); чекбокс «Тёмная тема» в шапке вызывает NativeMapController.SetStyle, после MapStyleLoaded слои WRoutes пересоздаются и данные перерисовываются, камера не сбрасывается. Проверено: тёмный стиль, маршрут и маркеры на месте, скриншот docs/screenshots/maplibre-dark.png.

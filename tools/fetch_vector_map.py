@@ -20,6 +20,7 @@ import urllib.request
 
 TILEJSON_URL = "https://tiles.openfreemap.org/planet"
 STYLE_URL = "https://tiles.openfreemap.org/styles/liberty"
+DARK_STYLE_URL = "https://tiles.openfreemap.org/styles/dark"
 USER_AGENT = "WRoutes/0.1 (offline map builder)"
 FONTS = {
     "Noto Sans Regular": "NotoSansRegular",
@@ -51,7 +52,7 @@ def deg2num(lat, lon, zoom):
     )
 
 
-def build_style(out, tilejson, style):
+def build_style(out, tilejson, style, filename="style.template.json"):
     sprite_base = style.get("sprite")
     attribution = tilejson.get("attribution", "")
     style["sources"].pop("ne2_shaded", None)
@@ -69,7 +70,7 @@ def build_style(out, tilejson, style):
     text = json.dumps(style, ensure_ascii=False)
     for original, normalized in FONTS.items():
         text = text.replace(original, normalized)
-    with open(os.path.join(out, "style.template.json"), "w", encoding="utf-8") as file:
+    with open(os.path.join(out, filename), "w", encoding="utf-8") as file:
         file.write(text)
     return sprite_base
 
@@ -93,6 +94,9 @@ def main():
     tile_template = tilejson["tiles"][0]
     style = json.loads(fetch(args.style))
     sprite_base = build_style(out, tilejson, style)
+    dark_style = json.loads(fetch(DARK_STYLE_URL))
+    build_style(out, tilejson, dark_style, "style.dark.template.json")
+    print("стили light и dark сохранены", flush=True)
     print("стиль сохранён; тайлы:", tile_template, flush=True)
 
     # Глифы

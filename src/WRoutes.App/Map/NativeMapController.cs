@@ -252,6 +252,29 @@ public sealed class NativeMapController : IAsyncDisposable
         _ = PublishGeoJsonAsync(current, sourceId, geoJson);
     }
 
+    /// <summary>Меняет стиль карты (тёмная/светлая тема) и заново создаёт наши слои.</summary>
+    public void SetStyle(string style)
+    {
+        var current = map;
+        if (current is null)
+        {
+            return;
+        }
+
+        overlaysStarted = false;
+        layersReady = false;
+        try
+        {
+            current.Discarding.SetStyle(style.TrimStart().StartsWith('{')
+                ? new JsonDocument.Text(style)
+                : new JsonDocument.Url(style));
+        }
+        catch (Exception error)
+        {
+            Fail(error);
+        }
+    }
+
     private async Task PublishGeoJsonAsync(MapHandle current, string sourceId, string geoJson)
     {
         try

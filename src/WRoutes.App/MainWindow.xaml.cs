@@ -43,6 +43,7 @@ public partial class MainWindow : Window
     private string? _graphFile;
     private bool _closing;
     private bool _closed;
+    private bool _themeSwitching;
 
     public MainWindow()
     {
@@ -51,7 +52,9 @@ public partial class MainWindow : Window
         PanelScroll.ScrollToTop();
 
         // Стиль можно переопределить переменной окружения (локальный файл или URL).
-        var style = MapStyleLoader.Resolve(Environment.GetEnvironmentVariable("WR_MAP_STYLE"));
+        var style = MapStyleLoader.Resolve(
+            DarkThemeBox.IsChecked == true,
+            Environment.GetEnvironmentVariable("WR_MAP_STYLE"));
         _controller = new NativeMapController(Dispatcher, style);
         _controller.Clicked += OnNativeClick;
         _controller.StyleLoaded += OnMapStyleLoaded;
@@ -67,6 +70,8 @@ public partial class MainWindow : Window
                 Status("Карта загружена.");
             }
         };
+        DarkThemeBox.Checked += OnThemeChanged;
+        DarkThemeBox.Unchecked += OnThemeChanged;
         NativeMap.Controller = _controller;
 
         foreach (var box in new[] { HeightBox, WeightBox, SpeedBox, CountBox, HeadwayBox })
@@ -757,12 +762,38 @@ public partial class MainWindow : Window
         if (_lastRoute is { } route)
         {
             DrawRoute(route);
-            FitToRoute(route);
+        }
+
+        if (_themeSwitching)
+        {
+            _themeSwitching = false;
+            return;
+        }
+
+        if (_lastRoute is { } fitted)
+        {
+            FitToRoute(fitted);
         }
         else if (_graph is not null)
         {
             FitToGraph();
         }
+    }
+
+    /// <summary>Переключатель тёмной/светлой темы: меняет стиль карты, слои пересоздаются.</summary>
+    private void OnThemeChanged(object sender, RoutedEventArgs e)
+    {
+        if (_controller is null)
+        {
+            return;
+        }
+
+        var style = MapStyleLoader.Resolve(
+            DarkThemeBox.IsChecked == true,
+            Environment.GetEnvironmentVariable("WR_MAP_STYLE"));
+        _themeSwitching = true;
+        _controller.SetStyle(style);
+        Status(DarkThemeBox.IsChecked == true ? "Тёмная тема." : "Светлая тема.");
     }
 
     /// <summary>Пересчитывает маршрут, когда заданы обе точки: отдельная кнопка не нужна.</summary>
