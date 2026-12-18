@@ -29,6 +29,8 @@ public sealed unsafe partial class NativeMapView : HwndHost
 
     // The release of the button that started the mouse's drag.
     private int dragButtonUp;
+    // Where the left button went down, to tell a click from a drag.
+    private ScreenPoint downPoint;
 
     // The modes that held keys select, as the recognizer last got them.
     private GestureMode keyModes;
@@ -87,6 +89,8 @@ public sealed unsafe partial class NativeMapView : HwndHost
                 SetFocus(window);
                 SetCapture(window);
                 dragButtonUp = message == WM_RBUTTONDOWN ? WM_RBUTTONUP : WM_LBUTTONUP;
+                if (message == WM_LBUTTONDOWN)
+                    downPoint = Point(lParam);
                 handled = Down(
                     MouseId,
                     PointerKind.Mouse,
@@ -100,10 +104,17 @@ public sealed unsafe partial class NativeMapView : HwndHost
             case WM_LBUTTONUP or WM_RBUTTONUP:
                 if (message != dragButtonUp || !pointers.Contains(MouseId))
                     break;
-                handled = Up(MouseId, Point(lParam));
+                var upPoint = Point(lParam);
+                handled = Up(MouseId, upPoint);
                 // The mouse is up, so the WM_CAPTURECHANGED that follows does
                 // nothing.
                 ReleaseCapture();
+                if (message == WM_LBUTTONUP
+                    && Math.Abs(upPoint.X - downPoint.X) <= 4
+                    && Math.Abs(upPoint.Y - downPoint.Y) <= 4)
+                {
+                    Controller?.OnClick(upPoint);
+                }
                 break;
             // Another window took the mouse during a drag.
             case WM_CAPTURECHANGED when pointers.Contains(MouseId):

@@ -2,16 +2,11 @@ using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Input;
-using BruTile.MbTiles;
-using Mapsui;
-using Mapsui.Extensions;
-using Mapsui.Layers;
-using Mapsui.Nts;
-using Mapsui.Styles;
-using Mapsui.Tiling.Layers;
+using System.ComponentModel;
+using System.Windows.Media;
 using Microsoft.Win32;
-using NetTopologySuite.Geometries;
-using SQLite;
+using Maplibre.NativeFfi;
+using WRoutes.App.MapHost;
 using WRoutes.App.Services;
 using WRoutes.Core;
 using WRoutes.Core.Convoy;
@@ -22,35 +17,18 @@ using WRoutes.Core.Scenarios;
 using WRoutes.Core.Units;
 using WRoutes.Data.Export;
 using WRoutes.Data.Storage;
-using Point = System.Windows.Point;
 
 namespace WRoutes.App;
 
 public partial class MainWindow : Window
 {
-    private static readonly Color RoadColor = Color.FromArgb(150, 130, 140, 150);
-    private static readonly Color BridgeColor = Color.FromArgb(190, 190, 160, 60);
-    private static readonly Color BlockedColor = Color.FromArgb(230, 220, 60, 60);
-    private static readonly Color CapacityColor = Color.FromArgb(230, 200, 120, 255);
-    private static readonly Color RouteColor = Color.FromArgb(255, 60, 150, 255);
-    private static readonly Color FlowColor = Color.FromArgb(220, 90, 215, 200);
-    private static readonly Color StartColor = Color.FromArgb(255, 70, 200, 90);
-    private static readonly Color EndColor = Color.FromArgb(255, 240, 180, 40);
-
     private readonly HashSet<int> _blocked = new();
     private readonly Dictionary<int, int> _capacityOverrides = new();
-    private readonly MemoryLayer _roadsLayer;
-    private readonly MemoryLayer _blockedLayer;
-    private readonly MemoryLayer _capacityLayer;
-    private readonly MemoryLayer _flowLayer;
-    private readonly MemoryLayer _routeLayer;
-    private readonly MemoryLayer _bottleneckLayer;
-    private readonly MemoryLayer _markersLayer;
+    private readonly NativeMapController _controller;
 
     private RoadGraph? _graph;
     private NodeId? _from;
     private NodeId? _to;
-    private Point _pressPoint;
 
     // Границы рёбер в мировых координатах: без них поиск ближайшего ребра на регионе
     // перебирал бы миллионы участков на каждый клик.
@@ -58,40 +36,33 @@ public partial class MainWindow : Window
     private double[]? _minY;
     private double[]? _maxX;
     private double[]? _maxY;
-    private bool _fitPending;
     private Route? _lastRoute;
     private IReadOnlyList<Route> _lastAlternatives = Array.Empty<Route>();
     private FlowSolution? _lastFlow;
     private string? _graphFile;
-    private TileLayer? _basemapLayer;
-    private System.Windows.Threading.DispatcherTimer? _viewportTimer;
+    private bool _closing;
+    private bool _closed;
 
     public MainWindow()
     {
         InitializeComponent();
-
-        var map = new Map { BackColor = Color.FromArgb(255, 28, 28, 30) };
-        _roadsLayer = new MemoryLayer { Name = "Дороги" };
-        _blockedLayer = new MemoryLayer { Name = "Перекрытия" };
-        _capacityLayer = new MemoryLayer { Name = "Ёмкости" };
-        _flowLayer = new MemoryLayer { Name = "Поток" };
-        _routeLayer = new MemoryLayer { Name = "Маршрут" };
-        _bottleneckLayer = new MemoryLayer { Name = "Узкое место" };
-        _markersLayer = new MemoryLayer { Name = "Точки" };
-
-        map.Layers.Add(_roadsLayer);
-        map.Layers.Add(_blockedLayer);
-        map.Layers.Add(_capacityLayer);
-        map.Layers.Add(_flowLayer);
-        map.Layers.Add(_routeLayer);
-        map.Layers.Add(_bottleneckLayer);
-        map.Layers.Add(_markersLayer);
-        MapControl.Map = map;
         UpdateGraphChrome();
         PanelScroll.ScrollToTop();
 
-        MapControl.PreviewMouseLeftButtonDown += (_, e) => _pressPoint = e.GetPosition(MapControl);
-        MapControl.PreviewMouseLeftButtonUp += OnMapClick;
+        // Стиль можно переопределить переменной окружения (локальный файл или URL).
+        var style = Environment.GetEnvironmentVariable("WR_MAP_STYLE")
+                    ?? "https://tiles.openfreemap.org/styles/liberty";
+        _controller = new NativeMapController(Dispatcher, style);
+        _controller.Clicked += OnNativeClick;
+        _controller.StyleLoaded += OnMapStyleLoaded;
+        _controller.StatusChanged += status =>
+        {
+            if (!string.IsNullOrEmpty(status.Message))
+            {
+                Status(status.Message);
+            }
+        };
+        NativeMap.Controller = _controller;
 
         foreach (var box in new[] { HeightBox, WeightBox, SpeedBox, CountBox, HeadwayBox })
         {
@@ -100,16 +71,12 @@ public partial class MainWindow : Window
 
         LoadSlider.ValueChanged += (_, _) => RecomputeIfReady();
 
-        // До раскладки окна вьюпорт равен 0×0, и подгонка под граф не срабатывает.
-        MapControl.Loaded += (_, _) =>
+        NativeMap.Loaded += (_, _) =>
         {
-            FitIfPending();
             TryAutoLoadGraph();
             ApplyPointsFromArgs(Environment.GetCommandLineArgs());
             ApplyViewFromArgs(Environment.GetCommandLineArgs());
         };
-        MapControl.SizeChanged += (_, _) => FitIfPending();
-        MapControl.Map.Navigator.ViewportChanged += (_, _) => ScheduleViewportRedraw();
 
         var cli = Environment.GetCommandLineArgs();
         if (cli.Length > 1 && File.Exists(cli[1]))
@@ -117,6 +84,32 @@ public partial class MainWindow : Window
             LoadGraphFile(cli[1], ParseBbox(cli));
             ApplyDemoRoute(cli);
         }
+    }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        _controller.Start(VisualTreeHelper.GetDpi(this).DpiScaleX);
+    }
+
+    protected override async void OnClosing(CancelEventArgs e)
+    {
+        base.OnClosing(e);
+        if (_closed)
+        {
+            return;
+        }
+
+        e.Cancel = true;
+        if (_closing)
+        {
+            return;
+        }
+
+        _closing = true;
+        await _controller.DisposeAsync();
+        _closed = true;
+        Close();
     }
 
     /// <summary>Разбирает --bbox minLon,minLat,maxLon,maxLat для загрузки области.</summary>
@@ -218,32 +211,31 @@ public partial class MainWindow : Window
             return;
         }
 
-        var minX = double.MaxValue;
-        var minY = double.MaxValue;
-        var maxX = double.MinValue;
-        var maxY = double.MinValue;
+        var minLat = double.MaxValue;
+        var minLon = double.MaxValue;
+        var maxLat = double.MinValue;
+        var maxLon = double.MinValue;
 
         foreach (var id in route.Edges)
         {
             foreach (var point in _graph.Geometry(_graph.Edge(id)))
             {
-                var (x, y) = WorldMercator.FromGeo(point);
-                minX = Math.Min(minX, x);
-                minY = Math.Min(minY, y);
-                maxX = Math.Max(maxX, x);
-                maxY = Math.Max(maxY, y);
+                minLat = Math.Min(minLat, point.Lat);
+                minLon = Math.Min(minLon, point.Lon);
+                maxLat = Math.Max(maxLat, point.Lat);
+                maxLon = Math.Max(maxLon, point.Lon);
             }
         }
 
-        if (minX > maxX || minY > maxY)
+        if (minLat > maxLat || minLon > maxLon)
         {
             return;
         }
 
-        var padX = Math.Max((maxX - minX) * 0.2, 500);
-        var padY = Math.Max((maxY - minY) * 0.2, 500);
-        MapControl.Map.Navigator.ZoomToBox(new MRect(minX - padX, minY - padY, maxX + padX, maxY + padY));
-        Diag($"зум к маршруту: {minX:0},{minY:0}..{maxX:0},{maxY:0}");
+        var padLat = Math.Max((maxLat - minLat) * 0.2, 0.003);
+        var padLon = Math.Max((maxLon - minLon) * 0.2, 0.004);
+        _controller.FitBounds(minLat - padLat, minLon - padLon, maxLat + padLat, maxLon + padLon);
+        Diag($"зум к маршруту: {minLat:0.####},{minLon:0.####}..{maxLat:0.####},{maxLon:0.####}");
     }
 
     private static bool TryParse(string value, out GeoPoint point)
@@ -272,81 +264,6 @@ public partial class MainWindow : Window
         if (dialog.ShowDialog() == true)
         {
             LoadGraphFile(dialog.FileName);
-        }
-    }
-
-    private void OnOpenBasemap(object sender, RoutedEventArgs e)
-    {
-        var dialog = new OpenFileDialog
-        {
-            Title = "Подложка MBTiles",
-            Filter = "MBTiles (*.mbtiles)|*.mbtiles|Все файлы (*.*)|*.*",
-        };
-
-        if (dialog.ShowDialog() == true)
-        {
-            LoadBasemapFile(dialog.FileName);
-        }
-    }
-
-    private void OnRemoveBasemap(object sender, RoutedEventArgs e) => RemoveBasemap();
-
-    /// <summary>Подложка из MBTiles: тайлы читаются с диска, сеть не нужна.</summary>
-    private void LoadBasemapFile(string path)
-    {
-        try
-        {
-            RemoveBasemap();
-            var source = new MbTilesTileSource(new SQLiteConnectionString(path, false));
-            _basemapLayer = new TileLayer(source) { Name = "Подложка" };
-            MapControl.Map.Layers.Insert(0, _basemapLayer);
-            MapControl.Refresh();
-            Status($"Подложка загружена: {Path.GetFileName(path)}");
-            Diag($"подложка: {path}");
-        }
-        catch (Exception error)
-        {
-            MessageBox.Show(error.Message, "Не удалось загрузить подложку", MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
-    }
-
-    private void RemoveBasemap()
-    {
-        if (_basemapLayer is null)
-        {
-            return;
-        }
-
-        MapControl.Map.Layers.Remove(_basemapLayer);
-        _basemapLayer = null;
-        MapControl.Refresh();
-    }
-
-    /// <summary>Ищет подложку рядом с графом: basemap.mbtiles или &lt;имя графа&gt;.mbtiles.</summary>
-    private void TryAutoBasemap(string graphPath)
-    {
-        var directory = Path.GetDirectoryName(graphPath);
-        if (directory is null)
-        {
-            return;
-        }
-
-        var graphName = Path.GetFileName(graphPath);
-        var baseName = graphName.Replace(".graph.bin", string.Empty, StringComparison.OrdinalIgnoreCase);
-        var candidates = new[]
-        {
-            Path.Combine(directory, "basemap.mbtiles"),
-            Path.Combine(directory, baseName + ".mbtiles"),
-            Path.Combine(directory, Path.GetFileNameWithoutExtension(graphName) + ".mbtiles"),
-        };
-
-        foreach (var candidate in candidates)
-        {
-            if (File.Exists(candidate))
-            {
-                LoadBasemapFile(candidate);
-                return;
-            }
         }
     }
 
@@ -439,26 +356,24 @@ public partial class MainWindow : Window
         }
 
         zoom = Math.Clamp(zoom, 3, 18);
-        var (x, y) = WorldMercator.FromGeo(center);
-        var resolution = 156543.03392804097 * Math.Cos(center.Lat * Math.PI / 180) / Math.Pow(2, zoom);
-        MapControl.Map.Navigator.CenterOnAndZoomTo(new MPoint(x, y), resolution);
-        Diag($"вид из аргументов: {center.Lat:0.####},{center.Lon:0.####} z{zoom} res={resolution:0.##}");
+        _controller.SetView(center.Lat, center.Lon, zoom);
+        Diag($"вид из аргументов: {center.Lat:0.####},{center.Lon:0.####} z{zoom}");
     }
 
     /// <summary>Поле ёмкости нужно только в соответствующем режиме.</summary>
     private void OnModeChanged(object sender, RoutedEventArgs e)
     {
-        if (CapacityPanel is null || MapControl is null)
+        if (CapacityPanel is null)
         {
             return;
         }
 
         CapacityPanel.Visibility = ModeCapacity.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-        MapControl.Cursor = System.Windows.Input.Cursors.Cross;
+        NativeMap.Cursor = System.Windows.Input.Cursors.Cross;
     }
 
     /// <summary>Перезагружает граф только в пределах текущего вида: память падает до размера области.</summary>
-    private void OnLoadVisibleArea(object sender, RoutedEventArgs e)
+    private async void OnLoadVisibleArea(object sender, RoutedEventArgs e)
     {
         if (_graph is null || _graphFile is null)
         {
@@ -466,10 +381,16 @@ public partial class MainWindow : Window
             return;
         }
 
-        var extent = MapControl.Map.Navigator.Viewport.ToExtent();
-        var lower = WorldMercator.ToGeo(extent.MinX, extent.MinY);
-        var upper = WorldMercator.ToGeo(extent.MaxX, extent.MaxY);
-        var bounds = GraphBounds.FromCorners(lower.Lat, lower.Lon, upper.Lat, upper.Lon);
+        var visible = await _controller.GetVisibleBoundsAsync();
+        if (visible is not { } area)
+        {
+            Status("Видимая область ещё не готова.");
+            return;
+        }
+
+        var bounds = GraphBounds.FromCorners(
+            area.Southwest.Latitude, area.Southwest.Longitude,
+            area.Northeast.Latitude, area.Northeast.Longitude);
         LoadGraphFile(_graphFile, bounds);
         Status($"Загружена область {bounds.MinLat:0.###}..{bounds.MaxLat:0.###} с.ш., " +
                $"{bounds.MinLon:0.###}..{bounds.MaxLon:0.###} в.д.");
@@ -610,8 +531,7 @@ public partial class MainWindow : Window
         DrawBlocked();
         DrawCapacityOverrides();
         DrawMarkers();
-        _routeLayer.Features = Array.Empty<IFeature>();
-        _routeLayer.DataHasChanged();
+        _controller.SetGeoJson("wr-route", GeoJsonBuilder.Empty);
 
         if (_from is not null && _to is not null)
         {
@@ -716,12 +636,12 @@ public partial class MainWindow : Window
         _capacityOverrides.Clear();
         _from = null;
         _to = null;
-        _routeLayer.Features = Array.Empty<IFeature>();
-        _markersLayer.Features = Array.Empty<IFeature>();
-        _blockedLayer.Features = Array.Empty<IFeature>();
-        _bottleneckLayer.Features = Array.Empty<IFeature>();
-        _flowLayer.Features = Array.Empty<IFeature>();
-        _capacityLayer.Features = Array.Empty<IFeature>();
+        _controller.SetGeoJson("wr-route", GeoJsonBuilder.Empty);
+        _controller.SetGeoJson("wr-markers", GeoJsonBuilder.Empty);
+        _controller.SetGeoJson("wr-blocked", GeoJsonBuilder.Empty);
+        _controller.SetGeoJson("wr-bottleneck", GeoJsonBuilder.Empty);
+        _controller.SetGeoJson("wr-flow", GeoJsonBuilder.Empty);
+        _controller.SetGeoJson("wr-capacity", GeoJsonBuilder.Empty);
         CapacityText.Text = "Переопределений ёмкости: 0";
         ConvoyText.Text = string.Empty;
         FlowText.Text = string.Empty;
@@ -729,16 +649,13 @@ public partial class MainWindow : Window
         _lastAlternatives = Array.Empty<Route>();
         _lastFlow = null;
 
-        DrawRoads();
         BuildEdgeBoxes();
         FitToGraph();
-        TryAutoBasemap(path);
         var area = bounds is null ? "весь граф" : "область";
         Status($"Загружен {area}: {_graph.NodeCount} узлов, {_graph.EdgeCount} рёбер. Выберите точку А на карте.");
         Diag($"память графа: {GC.GetTotalMemory(false) / (1024 * 1024):0} МБ, узлов {_graph.NodeCount}, рёбер {_graph.EdgeCount}");
         UpdateGraphChrome();
-        Diag($"загружен граф: рёбер {_graph.EdgeCount}, слоёв {MapControl.Map.Layers.Count}, " +
-             $"в roads {(_roadsLayer.Features as System.Collections.ICollection)?.Count}");
+        Diag($"загружен граф: рёбер {_graph.EdgeCount}");
     }
 
     /// <summary>Диагностика запуска: во временную папку, а если она закрыта — рядом с exe.</summary>
@@ -773,203 +690,15 @@ public partial class MainWindow : Window
         }
     }
 
-    private void DrawRoads()
-    {
-        RedrawVisibleRoads();
-    }
-
-    private void ScheduleViewportRedraw()
+    /// <summary>Короткий клик по нативной карте: координаты уже переведены из пикселей.</summary>
+    private void OnNativeClick(LatLng point)
     {
         if (_graph is null)
         {
             return;
         }
 
-        if (_viewportTimer is null)
-        {
-            _viewportTimer = new System.Windows.Threading.DispatcherTimer
-            {
-                Interval = TimeSpan.FromMilliseconds(300),
-            };
-            _viewportTimer.Tick += (_, _) =>
-            {
-                _viewportTimer?.Stop();
-                RedrawVisibleRoads();
-            };
-        }
-
-        _viewportTimer.Stop();
-        _viewportTimer.Start();
-    }
-
-    /// <summary>
-    /// Рисует только участки в видимой области: на регионе это тысячи рёбер вместо
-    /// четырёх миллионов, иначе зум в город занимал бы десятки секунд.
-    /// </summary>
-    private void RedrawVisibleRoads()
-    {
-        if (_graph is null)
-        {
-            return;
-        }
-
-        var extent = MapControl.Map.Navigator.Viewport.ToExtent();
-        if (extent.Width <= 0 || extent.Height <= 0)
-        {
-            return;
-        }
-
-        var selected = SelectVisibleEdges(extent);
-        var features = selected.Count <= 30_000 ? DetailedRoads(selected) : GroupedRoads(selected);
-
-        _roadsLayer.Features = features;
-        _roadsLayer.DataHasChanged();
-        Diag($"видимых рёбер {selected.Count}, объектов {features.Count}, res={MapControl.Map.Navigator.Viewport.Resolution:0}");
-    }
-
-    private List<int> SelectVisibleEdges(MRect extent)
-    {
-        const double margin = 400;
-        var result = new List<int>(4096);
-
-        for (var i = 0; i < _graph!.EdgeCount; i++)
-        {
-            if (_minX is null)
-            {
-                result.Add(i);
-                continue;
-            }
-
-            if (_maxX![i] < extent.MinX - margin || _minX[i] > extent.MaxX + margin
-                || _maxY![i] < extent.MinY - margin || _minY![i] > extent.MaxY + margin)
-            {
-                continue;
-            }
-
-            result.Add(i);
-        }
-
-        // Слишком много — оставляем только основные классы, иначе отрисовка не успевает.
-        if (result.Count > 150_000)
-        {
-            result = result.Where(i => IsMainClass(_graph!.Edge(new EdgeId(i)).Class)).ToList();
-        }
-
-        return result;
-    }
-
-    private static bool IsMainClass(RoadClass roadClass) => roadClass is
-        RoadClass.Motorway or RoadClass.Trunk or RoadClass.Primary or RoadClass.Secondary or RoadClass.Tertiary;
-
-    private List<IFeature> DetailedRoads(List<int> indices)
-    {
-        var features = new List<IFeature>(indices.Count);
-        foreach (var i in indices)
-        {
-            var edge = _graph!.Edge(new EdgeId(i));
-            var line = ToLineString(_graph.Geometry(edge));
-            if (line is null)
-            {
-                continue;
-            }
-
-            var feature = new GeometryFeature(line);
-            var bridge = edge.Flags.HasFlag(EdgeFlags.Bridge);
-            feature.Styles.Add(new VectorStyle
-            {
-                Line = new Pen(bridge ? BridgeColor : RoadColor, bridge ? 1.8 : 1.0),
-                Fill = null,
-            });
-            features.Add(feature);
-        }
-
-        return features;
-    }
-
-    private List<IFeature> GroupedRoads(List<int> indices)
-    {
-        const int perClassCap = 12_000;
-
-        var classes = new[]
-        {
-            RoadClass.Motorway,
-            RoadClass.Trunk,
-            RoadClass.Primary,
-            RoadClass.Secondary,
-            RoadClass.Tertiary,
-        };
-
-        var features = new List<IFeature>(classes.Length);
-        foreach (var roadClass in classes)
-        {
-            var matching = new List<int>();
-            foreach (var i in indices)
-            {
-                if (_graph!.Edge(new EdgeId(i)).Class == roadClass)
-                {
-                    matching.Add(i);
-                }
-            }
-
-            if (matching.Count == 0)
-            {
-                continue;
-            }
-
-            // Прореживание: на масштабе региона достаточно каждого N-го участка,
-            // иначе десятки тысяч линий не успевают рисоваться.
-            var step = Math.Max(1, matching.Count / perClassCap);
-            var lines = new List<LineString>(Math.Min(matching.Count, perClassCap));
-            for (var k = 0; k < matching.Count; k += step)
-            {
-                var line = ToLineString(_graph!.Geometry(_graph.Edge(new EdgeId(matching[k]))));
-                if (line is not null)
-                {
-                    lines.Add(line);
-                }
-            }
-
-            if (lines.Count == 0)
-            {
-                continue;
-            }
-
-            var feature = new GeometryFeature(new MultiLineString(lines.ToArray()));
-            feature.Styles.Add(new VectorStyle
-            {
-                Line = new Pen(RoadColor, ClassWidth(roadClass)),
-                Fill = null,
-            });
-            features.Add(feature);
-        }
-
-        return features;
-    }
-
-    private static double ClassWidth(RoadClass roadClass) => roadClass switch
-    {
-        RoadClass.Motorway => 2.2,
-        RoadClass.Trunk => 2.0,
-        RoadClass.Primary => 1.7,
-        RoadClass.Secondary => 1.3,
-        _ => 1.0,
-    };
-
-    private void OnMapClick(object sender, MouseButtonEventArgs e)
-    {
-        if (_graph is null)
-        {
-            return;
-        }
-
-        var position = e.GetPosition(MapControl);
-        if (Math.Abs(position.X - _pressPoint.X) > 6 || Math.Abs(position.Y - _pressPoint.Y) > 6)
-        {
-            return;
-        }
-
-        var world = MapControl.Map.Navigator.Viewport.ScreenToWorld(position.X, position.Y);
-        var geo = WorldMercator.ToGeo(world.X, world.Y);
+        var geo = GeoPoint.Create(point.Latitude, point.Longitude);
 
         if (ModeBlock.IsChecked == true)
         {
@@ -1008,6 +737,29 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>Стиль и слои MapLibre готовы — перерисовываем текущее состояние.</summary>
+    private void OnMapStyleLoaded()
+    {
+        DrawBlocked();
+        DrawCapacityOverrides();
+        DrawMarkers();
+
+        if (_lastFlow is { } flow)
+        {
+            DrawFlows(flow);
+        }
+
+        if (_lastRoute is { } route)
+        {
+            DrawRoute(route);
+            FitToRoute(route);
+        }
+        else if (_graph is not null)
+        {
+            FitToGraph();
+        }
+    }
+
     /// <summary>Пересчитывает маршрут, когда заданы обе точки: отдельная кнопка не нужна.</summary>
     private void RecomputeIfReady()
     {
@@ -1032,11 +784,7 @@ public partial class MainWindow : Window
 
         foreach (var file in files)
         {
-            if (file.EndsWith(".mbtiles", StringComparison.OrdinalIgnoreCase))
-            {
-                LoadBasemapFile(file);
-            }
-            else if (file.EndsWith(".bin", StringComparison.OrdinalIgnoreCase))
+            if (file.EndsWith(".bin", StringComparison.OrdinalIgnoreCase))
             {
                 LoadGraphFile(file);
             }
@@ -1204,22 +952,17 @@ public partial class MainWindow : Window
             return;
         }
 
-        var features = new List<IFeature>(_capacityOverrides.Count);
+        var lines = new List<GeoPoint[]>();
         foreach (var index in _capacityOverrides.Keys)
         {
-            var line = ToLineString(_graph.Geometry(_graph.Edge(new EdgeId(index))));
-            if (line is null)
+            var geometry = _graph.Geometry(_graph.Edge(new EdgeId(index)));
+            if (geometry.Length >= 2)
             {
-                continue;
+                lines.Add(geometry.ToArray());
             }
-
-            var feature = new GeometryFeature(line);
-            feature.Styles.Add(new VectorStyle { Line = new Pen(CapacityColor, 3.5), Fill = null });
-            features.Add(feature);
         }
 
-        _capacityLayer.Features = features;
-        _capacityLayer.DataHasChanged();
+        _controller.SetGeoJson("wr-capacity", GeoJsonBuilder.LineCollection(lines));
         CapacityText.Text = $"Переопределений ёмкости: {_capacityOverrides.Count}";
     }
 
@@ -1230,22 +973,17 @@ public partial class MainWindow : Window
             return;
         }
 
-        var features = new List<IFeature>();
+        var lines = new List<GeoPoint[]>();
         foreach (var index in _blocked)
         {
-            var line = ToLineString(_graph.Geometry(_graph.Edge(new EdgeId(index))));
-            if (line is null)
+            var geometry = _graph.Geometry(_graph.Edge(new EdgeId(index)));
+            if (geometry.Length >= 2)
             {
-                continue;
+                lines.Add(geometry.ToArray());
             }
-
-            var feature = new GeometryFeature(line);
-            feature.Styles.Add(new VectorStyle { Line = new Pen(BlockedColor, 3.0), Fill = null });
-            features.Add(feature);
         }
 
-        _blockedLayer.Features = features;
-        _blockedLayer.DataHasChanged();
+        _controller.SetGeoJson("wr-blocked", GeoJsonBuilder.LineCollection(lines));
         BlockedText.Text = $"Перекрытий: {_blocked.Count}";
     }
 
@@ -1256,41 +994,19 @@ public partial class MainWindow : Window
             return;
         }
 
-        var features = new List<IFeature>();
+        var features = new List<string>();
 
         if (_from is { } from)
         {
-            features.Add(Marker(_graph.Position(from), StartColor));
+            features.Add(GeoJsonBuilder.PointFeature(_graph.Position(from), "{\"kind\":\"a\"}"));
         }
 
         if (_to is { } to)
         {
-            features.Add(Marker(_graph.Position(to), EndColor));
+            features.Add(GeoJsonBuilder.PointFeature(_graph.Position(to), "{\"kind\":\"b\"}"));
         }
 
-        _markersLayer.Features = features;
-        _markersLayer.DataHasChanged();
-    }
-
-    private static IFeature Marker(GeoPoint point, Color color, double radiusMeters = 60)
-    {
-        var (x, y) = WorldMercator.FromGeo(point);
-        var coordinates = new Coordinate[17];
-        for (var i = 0; i < 16; i++)
-        {
-            var angle = i * Math.PI / 8;
-            coordinates[i] = new Coordinate(x + (radiusMeters * Math.Cos(angle)), y + (radiusMeters * Math.Sin(angle)));
-        }
-
-        coordinates[16] = coordinates[0];
-
-        var feature = new GeometryFeature(new Polygon(new LinearRing(coordinates)));
-        feature.Styles.Add(new VectorStyle
-        {
-            Fill = new Brush(color),
-            Outline = new Pen(Color.Black, 1),
-        });
-        return feature;
+        _controller.SetGeoJson("wr-markers", GeoJsonBuilder.Collection(features));
     }
 
     private void OnRoute(object sender, RoutedEventArgs e)
@@ -1326,8 +1042,7 @@ public partial class MainWindow : Window
 
         if (route is null)
         {
-            _routeLayer.Features = Array.Empty<IFeature>();
-            _routeLayer.DataHasChanged();
+            _controller.SetGeoJson("wr-route", GeoJsonBuilder.Empty);
             RouteTimeText.Text = "—";
             RouteDistanceText.Text = "маршрута нет";
             RouteSegmentsText.Text = string.Empty;
@@ -1377,26 +1092,14 @@ public partial class MainWindow : Window
     {
         if (_graph is null || bottleneck is not { } b)
         {
-            _bottleneckLayer.Features = Array.Empty<IFeature>();
-            _bottleneckLayer.DataHasChanged();
+            _controller.SetGeoJson("wr-bottleneck", GeoJsonBuilder.Empty);
             return;
         }
 
-        var line = ToLineString(_graph.Geometry(_graph.Edge(b.Edge)));
-        if (line is null)
-        {
-            return;
-        }
-
-        var feature = new GeometryFeature(line);
-        feature.Styles.Add(new VectorStyle { Line = new Pen(EndColor, 8.0), Fill = null });
-
-        var points = _graph.Geometry(_graph.Edge(b.Edge));
-        var middle = points.Length > 0 ? points[points.Length / 2] : _graph.Position(_graph.Edge(b.Edge).To);
-        var ring = Ring(middle, EndColor, radiusMeters: 180);
-
-        _bottleneckLayer.Features = new[] { feature, ring };
-        _bottleneckLayer.DataHasChanged();
+        var points = _graph.Geometry(_graph.Edge(b.Edge)).ToArray();
+        _controller.SetGeoJson(
+            "wr-bottleneck",
+            points.Length >= 2 ? GeoJsonBuilder.LineCollection(new[] { points }) : GeoJsonBuilder.Empty);
     }
 
     /// <summary>
@@ -1464,31 +1167,25 @@ public partial class MainWindow : Window
             return;
         }
 
-        var coordinates = new List<Coordinate>();
+        var points = new List<GeoPoint>();
         foreach (var id in route.Edges)
         {
             var geometry = _graph.Geometry(_graph.Edge(id));
             foreach (var point in geometry)
             {
-                var (x, y) = WorldMercator.FromGeo(point);
-                if (coordinates.Count == 0
-                    || Math.Abs(coordinates[^1].X - x) > 0.01
-                    || Math.Abs(coordinates[^1].Y - y) > 0.01)
+                if (points.Count == 0 || points[^1].Lat != point.Lat || points[^1].Lon != point.Lon)
                 {
-                    coordinates.Add(new Coordinate(x, y));
+                    points.Add(point);
                 }
             }
         }
 
-        if (coordinates.Count < 2)
+        if (points.Count < 2)
         {
             return;
         }
 
-        var feature = new GeometryFeature(new LineString(coordinates.ToArray()));
-        feature.Styles.Add(new VectorStyle { Line = new Pen(RouteColor, 4.0), Fill = null });
-        _routeLayer.Features = new[] { feature };
-        _routeLayer.DataHasChanged();
+        _controller.SetGeoJson("wr-route", GeoJsonBuilder.LineCollection(new[] { points }));
     }
 
     private void ShowRoute(Route route)
@@ -1566,29 +1263,25 @@ public partial class MainWindow : Window
     {
         if (_graph is null || solution.PerEdge.Count == 0)
         {
-            _flowLayer.Features = Array.Empty<IFeature>();
-            _flowLayer.DataHasChanged();
+            _controller.SetGeoJson("wr-flow", GeoJsonBuilder.Empty);
             return;
         }
 
         var maxFlow = Math.Max(1, solution.PerEdge.Values.Max(value => value.Value));
-        var features = new List<IFeature>(solution.PerEdge.Count);
+        var features = new List<string>(solution.PerEdge.Count);
         foreach (var (id, flow) in solution.PerEdge)
         {
-            var line = ToLineString(_graph.Geometry(_graph.Edge(id)));
-            if (line is null)
+            var geometry = _graph.Geometry(_graph.Edge(id));
+            if (geometry.Length < 2)
             {
                 continue;
             }
 
-            var width = 1.0 + (6.0 * flow.Value / maxFlow);
-            var feature = new GeometryFeature(line);
-            feature.Styles.Add(new VectorStyle { Line = new Pen(FlowColor, width), Fill = null });
-            features.Add(feature);
+            var weight = ((double)flow.Value / maxFlow).ToString("0.###", CultureInfo.InvariantCulture);
+            features.Add(GeoJsonBuilder.LineFeature(geometry.ToArray(), $"{{\"w\":{weight}}}"));
         }
 
-        _flowLayer.Features = features;
-        _flowLayer.DataHasChanged();
+        _controller.SetGeoJson("wr-flow", GeoJsonBuilder.Collection(features));
     }
 
     private void OnResetBlocked(object sender, RoutedEventArgs e)
@@ -1597,17 +1290,8 @@ public partial class MainWindow : Window
         _capacityOverrides.Clear();
         DrawBlocked();
         DrawCapacityOverrides();
-        _routeLayer.Features = Array.Empty<IFeature>();
-        _routeLayer.DataHasChanged();
+        _controller.SetGeoJson("wr-route", GeoJsonBuilder.Empty);
         Status("Перекрытия и ёмкости сброшены.");
-    }
-
-    private void FitIfPending()
-    {
-        if (_fitPending)
-        {
-            FitToGraph();
-        }
     }
 
     private void FitToGraph()
@@ -1617,72 +1301,22 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (MapControl.ActualWidth < 2 || MapControl.ActualHeight < 2)
-        {
-            _fitPending = true;
-            Diag("подгонка отложена: контрол ещё не разложен");
-            return;
-        }
-
-        var minX = double.MaxValue;
-        var minY = double.MaxValue;
-        var maxX = double.MinValue;
-        var maxY = double.MinValue;
+        var minLat = double.MaxValue;
+        var minLon = double.MaxValue;
+        var maxLat = double.MinValue;
+        var maxLon = double.MinValue;
 
         for (var i = 0; i < _graph.NodeCount; i++)
         {
-            var (x, y) = WorldMercator.FromGeo(_graph.Position(new NodeId(i)));
-            minX = Math.Min(minX, x);
-            minY = Math.Min(minY, y);
-            maxX = Math.Max(maxX, x);
-            maxY = Math.Max(maxY, y);
+            var position = _graph.Position(new NodeId(i));
+            minLat = Math.Min(minLat, position.Lat);
+            minLon = Math.Min(minLon, position.Lon);
+            maxLat = Math.Max(maxLat, position.Lat);
+            maxLon = Math.Max(maxLon, position.Lon);
         }
 
-        MapControl.Map.Navigator.ZoomToBox(new MRect(minX, minY, maxX, maxY));
-        _fitPending = false;
-
-        var viewport = MapControl.Map.Navigator.Viewport;
-        Diag($"bbox: {minX:0},{minY:0}..{maxX:0},{maxY:0}; " +
-             $"viewport: центр {viewport.CenterX:0},{viewport.CenterY:0} res={viewport.Resolution:0.###} " +
-             $"ширина {viewport.Width:0} высота {viewport.Height:0}");
-    }
-
-    private static IFeature Ring(GeoPoint point, Color color, double radiusMeters)
-    {
-        var (x, y) = WorldMercator.FromGeo(point);
-        var coordinates = new Coordinate[17];
-        for (var i = 0; i < 16; i++)
-        {
-            var angle = i * Math.PI / 8;
-            coordinates[i] = new Coordinate(x + (radiusMeters * Math.Cos(angle)), y + (radiusMeters * Math.Sin(angle)));
-        }
-
-        coordinates[16] = coordinates[0];
-
-        var feature = new GeometryFeature(new Polygon(new LinearRing(coordinates)));
-        feature.Styles.Add(new VectorStyle
-        {
-            Fill = null,
-            Outline = new Pen(color, 4.0),
-        });
-        return feature;
-    }
-
-    private static LineString? ToLineString(ReadOnlySpan<GeoPoint> points)
-    {
-        if (points.Length < 2)
-        {
-            return null;
-        }
-
-        var coordinates = new Coordinate[points.Length];
-        for (var i = 0; i < points.Length; i++)
-        {
-            var (x, y) = WorldMercator.FromGeo(points[i]);
-            coordinates[i] = new Coordinate(x, y);
-        }
-
-        return new LineString(coordinates);
+        _controller.FitBounds(minLat, minLon, maxLat, maxLon);
+        Diag($"bbox: {minLat:0.####},{minLon:0.####}..{maxLat:0.####},{maxLon:0.####}");
     }
 
     private static double DistanceToSegment((double X, double Y) p, (double X, double Y) a, (double X, double Y) b)
@@ -1710,7 +1344,6 @@ public partial class MainWindow : Window
     /// <summary>Обновляет шапку и подсказку пустого состояния.</summary>
     private void UpdateGraphChrome()
     {
-        EmptyState.Visibility = _graph is null ? Visibility.Visible : Visibility.Collapsed;
         GraphNameText.Text = _graph is null
             ? "граф не загружен"
             : $"{Path.GetFileName(_graphFile)} · {_graph.NodeCount:N0} узлов · {_graph.EdgeCount:N0} рёбер";

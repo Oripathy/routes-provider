@@ -82,3 +82,45 @@ Native с .NET-биндингом и своим WPF-хостом (вариант
   проверить на целевых ПК.
 - Локальные тайлы и стиль: путь к ресурсам, глифы и спрайты надо проверить
   отдельно от онлайн-демо.
+
+## Ход работ
+
+### Этап 1 — каркас и основное окно (сделано 18.12.2026)
+
+- Все проекты переведены на .NET 10 (`net10.0` / `net10.0-windows`); 57/57 проверок
+  проходят на .NET 10. Нужен SDK 10: используется локальный `.tools/dotnet10`;
+  restore в этой среде идёт из кэша пакетов (`--configfile` без источников).
+- Биндинг `Maplibre.NativeFfi` вендорен в `vendor/Maplibre.NativeFfi` (BSD-2);
+  нативные `maplibre-native-c.dll`, `dxcompiler.dll`, `vcruntime140.dll` берутся
+  из `.tools/maplibre-native-c/maplibre-native-c-windows-x64/bin` (свойство
+  `MaplibreNativeCInstallDir`, копируются в вывод и публикацию).
+- Портированы `NativeMapView` (HwndHost, ввод в GestureRecognizer, определение
+  короткого клика) и `NativeMapController` (Vulkan/D3D12/OpenGL, кадры по
+  требованию, привязка к окну, клики → координаты через `LatLngsForPixels`).
+- Слой наложений: источники и line/circle-слои `wr-route`, `wr-blocked`,
+  `wr-capacity`, `wr-flow`, `wr-bottleneck`, `wr-markers` создаются после
+  `MapStyleLoaded` (`AddStyleSourceJsonAsync`, `AddStyleLayerJsonAsync`), данные
+  обновляются `SetGeoJsonSourceDataAsync`; `GeoJsonBuilder` собирает GeoJSON.
+- Камера: `FitBounds` (FitCameraAsync), `SetView` (UpdateCamera), видимая область
+  через `LatLngBoundsForCameraAsync` для среза графа.
+- `MainWindow` переведён на нативную карту: Mapsui и BruTile убраны из проекта и
+  зависимостей, меню «Подложка» (MBTiles) удалено, все слои собираются из
+  геометрии графа. Стиль сейчас онлайн — OpenFreeMap liberty; переопределяется
+  переменной `WR_MAP_STYLE`.
+- Проверено: `WRoutes.App.exe <граф> --from 56.0100,92.8500 --to 56.0300,92.8900`
+  — маршрут 4,5 км / 8,7 мин / 65 участков, синяя линия с белой обводкой и
+  маркеры А/Б на нативной карте с подписями улиц по-русски.
+
+![Основное окно на MapLibre Native](screenshots/maplibre-native-main.png)
+
+### Осталось
+
+1. Локальные векторные тайлы (Protomaps-вырезка), стиль/глифы/спрайты локально,
+   офлайн-проверка без сети; убрать зависимость от онлайн-стиля.
+2. Проверить в нативном окне клики (А/Б, перекрытие, ёмкость), перекрытия,
+   поток, варианты, срез по видимой области.
+3. Упаковка: публикация .NET 10 (self-contained требует runtime packs — в этой
+   среде api.nuget.org недоступен средствами .NET, нужен локальный источник),
+   нативные DLL рядом с exe, папка style/glyphs/sprites/tiles.
+4. Убрать/оставить окно `--native-probe` (диагностика), обновить SETUP/
+   ARCHITECTURE, скриншоты, проверить на машине без Vulkan (D3D12/OpenGL).

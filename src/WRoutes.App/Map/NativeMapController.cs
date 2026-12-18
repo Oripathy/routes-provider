@@ -45,6 +45,12 @@ public sealed class NativeMapController : IAsyncDisposable
     // The map's release, once the controller is disposed.
     private Task? released;
 
+    private bool layersReady;
+    private bool overlaysStarted;
+    private readonly Dictionary<string, string> pendingGeoJson = new();
+    private (double Lat, double Lon, double Zoom)? pendingView;
+    private (double South, double West, double North, double East)? pendingFit;
+
     // Whether the controller waits for WPF's next frame, to demand a frame of
     // the map or to tick the recognizer, and the last frame it handled.
     private bool rendering;
@@ -70,6 +76,12 @@ public sealed class NativeMapController : IAsyncDisposable
     public MapStatus Status { get; private set; } = new("");
 
     public event Action<MapStatus>? StatusChanged;
+
+    /// <summary>Стиль загружен и наши слои созданы — можно передавать данные.</summary>
+    public event Action? StyleLoaded;
+
+    /// <summary>Короткий клик по карте (не перетаскивание).</summary>
+    public event Action<LatLng>? Clicked;
 
     public async void Start(double scale)
     {
@@ -141,6 +153,210 @@ public sealed class NativeMapController : IAsyncDisposable
         var result = gestures.Handle(input, clock.Elapsed.TotalMilliseconds);
         ScheduleTick(result);
         return result.Handled;
+    }
+
+    // ---- Слои WRoutes поверх стиля подложки ---------------------------------
+
+    private static readonly string[] OverlaySources =
+    {
+        "wr-route", "wr-blocked", "wr-capacity", "wr-flow", "wr-bottleneck", "wr-markers",
+    };
+
+    private static readonly string[] OverlayLayers =
+    {
+        """{"id":"wr-blocked-line","type":"line","source":"wr-blocked","layout":{"line-cap":"round","line-join":"round"},"paint":{"line-color":"#DC3C3C","line-width":4}}""",
+        """{"id":"wr-capacity-line","type":"line","source":"wr-capacity","layout":{"line-cap":"round","line-join":"round"},"paint":{"line-color":"#C878FF","line-width":3.5}}""",
+        """{"id":"wr-flow-line","type":"line","source":"wr-flow","layout":{"line-cap":"round","line-join":"round"},"paint":{"line-color":"#5AD7C8","line-opacity":0.8,"line-width":["interpolate",["linear"],["get","w"],0,1.5,1,6.5]}}""",
+        """{"id":"wr-bottleneck-line","type":"line","source":"wr-bottleneck","layout":{"line-cap":"round","line-join":"round"},"paint":{"line-color":"#F0B428","line-width":8}}""",
+        """{"id":"wr-route-casing","type":"line","source":"wr-route","layout":{"line-cap":"round","line-join":"round"},"paint":{"line-color":"#FFFFFF","line-width":7}}""",
+        """{"id":"wr-route-line","type":"line","source":"wr-route","layout":{"line-cap":"round","line-join":"round"},"paint":{"line-color":"#3C96FF","line-width":4.5}}""",
+        """{"id":"wr-marker-a","type":"circle","source":"wr-markers","filter":["==",["get","kind"],"a"],"paint":{"circle-radius":8,"circle-color":"#46C85A","circle-stroke-color":"#000000","circle-stroke-width":1.5}}""",
+        """{"id":"wr-marker-b","type":"circle","source":"wr-markers","filter":["==",["get","kind"],"b"],"paint":{"circle-radius":8,"circle-color":"#F0B428","circle-stroke-color":"#000000","circle-stroke-width":1.5}}""",
+    };
+
+    /// <summary>Создаёт наши источники и слои, затем отдаёт накопленные данные.</summary>
+    private async Task InitializeOverlaysAsync()
+    {
+        var current = map;
+        if (overlaysStarted || current is null)
+        {
+            return;
+        }
+
+        overlaysStarted = true;
+        try
+        {
+            foreach (var sourceId in OverlaySources)
+            {
+                await current.AddStyleSourceJsonAsync(
+                    sourceId,
+                    "{\"type\":\"geojson\",\"data\":{\"type\":\"FeatureCollection\",\"features\":[]}}");
+            }
+
+            foreach (var layerJson in OverlayLayers)
+            {
+                await current.AddStyleLayerJsonAsync(layerJson);
+            }
+
+            layersReady = true;
+
+            foreach (var (sourceId, geoJson) in pendingGeoJson)
+            {
+                await current.SetGeoJsonSourceDataAsync(sourceId, new JsonDocument.Text(geoJson));
+            }
+
+            pendingGeoJson.Clear();
+
+            if (pendingView is { } view)
+            {
+                current.Discarding.UpdateCamera(new CameraUpdate
+                {
+                    Mode = CameraUpdateMode.Jump,
+                    Camera = new CameraOptions { Center = new LatLng(view.Lat, view.Lon), Zoom = view.Zoom },
+                });
+                pendingView = null;
+            }
+
+            if (pendingFit is { } bounds)
+            {
+                await current.FitCameraAsync(
+                    new CameraFitArea.Bounds(new LatLngBounds(
+                        new LatLng(bounds.South, bounds.West),
+                        new LatLng(bounds.North, bounds.East))),
+                    new CameraFitUpdate
+                    {
+                        Mode = CameraUpdateMode.Jump,
+                        Fit = new CameraFitOptions { Margin = new EdgeInsets(24, 24, 24, 24), MaxZoom = 17.5 },
+                    });
+                pendingFit = null;
+            }
+
+            StyleLoaded?.Invoke();
+        }
+        catch (Exception error)
+        {
+            Fail(error);
+        }
+    }
+
+    /// <summary>Геометрия наложения (GeoJSON FeatureCollection) для источника wr-*.</summary>
+    public void SetGeoJson(string sourceId, string geoJson)
+    {
+        var current = map;
+        if (current is null || !layersReady)
+        {
+            pendingGeoJson[sourceId] = geoJson;
+            return;
+        }
+
+        _ = PublishGeoJsonAsync(current, sourceId, geoJson);
+    }
+
+    private async Task PublishGeoJsonAsync(MapHandle current, string sourceId, string geoJson)
+    {
+        try
+        {
+            await current.SetGeoJsonSourceDataAsync(sourceId, new JsonDocument.Text(geoJson));
+        }
+        catch (Exception error)
+        {
+            Fail(error);
+        }
+    }
+
+    public void SetView(double latitude, double longitude, double zoom)
+    {
+        var current = map;
+        if (current is null)
+        {
+            pendingView = (latitude, longitude, zoom);
+            return;
+        }
+
+        try
+        {
+            current.Discarding.UpdateCamera(new CameraUpdate
+            {
+                Mode = CameraUpdateMode.Jump,
+                Camera = new CameraOptions { Center = new LatLng(latitude, longitude), Zoom = zoom },
+            });
+        }
+        catch (Exception error)
+        {
+            Fail(error);
+        }
+    }
+
+    public async Task<LatLngBounds?> GetVisibleBoundsAsync()
+    {
+        var current = map;
+        if (current is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return await current.LatLngBoundsForCameraAsync(new CameraOptions());
+        }
+        catch (Exception error)
+        {
+            Fail(error);
+            return null;
+        }
+    }
+
+    public void FitBounds(double south, double west, double north, double east)
+    {
+        var current = map;
+        if (current is null || !layersReady)
+        {
+            pendingFit = (south, west, north, east);
+            return;
+        }
+
+        _ = FitBoundsAsync(current, south, west, north, east);
+    }
+
+    private async Task FitBoundsAsync(MapHandle current, double south, double west, double north, double east)
+    {
+        try
+        {
+            await current.FitCameraAsync(
+                new CameraFitArea.Bounds(new LatLngBounds(new LatLng(south, west), new LatLng(north, east))),
+                new CameraFitUpdate
+                {
+                    Mode = CameraUpdateMode.Jump,
+                    Fit = new CameraFitOptions { Margin = new EdgeInsets(24, 24, 24, 24), MaxZoom = 17.5 },
+                });
+        }
+        catch (Exception error)
+        {
+            Fail(error);
+        }
+    }
+
+    /// <summary>Короткий клик по карте: логические пиксели → координаты.</summary>
+    public void OnClick(ScreenPoint point)
+    {
+        var current = map;
+        if (current is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var latLngs = current.LatLngsForPixels(null, new[] { point }, true);
+            if (latLngs.Length > 0)
+            {
+                Clicked?.Invoke(latLngs[0]);
+            }
+        }
+        catch (Exception error)
+        {
+            Fail(error);
+        }
     }
 
     public async ValueTask DisposeAsync()
@@ -222,6 +438,7 @@ public sealed class NativeMapController : IAsyncDisposable
             {
                 case RuntimeEventType.MapStyleLoaded:
                     ShowStatus("");
+                    _ = InitializeOverlaysAsync();
                     break;
                 case RuntimeEventType.MapLoadingFailed:
                 case RuntimeEventType.MapRenderError:
