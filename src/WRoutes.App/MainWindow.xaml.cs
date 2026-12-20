@@ -43,6 +43,7 @@ public partial class MainWindow : Window
     private FlowSolution? _lastFlow;
     private Bottleneck? _lastBottleneck;
     private string? _graphFile;
+    private GraphBounds? _graphBounds;
     private bool _closing;
     private bool _closed;
     private bool _themeSwitching;
@@ -487,7 +488,8 @@ public partial class MainWindow : Window
             scenario.CapacityOverrides.ToDictionary(pair => pair.Key, pair => pair.Value.Value),
             _from,
             _to,
-            _graphFile);
+            _graphFile,
+            _graphBounds);
 
         ScenarioStore.Save(state, path);
         message = $"Сценарий сохранён: {path}";
@@ -552,18 +554,22 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (state.GraphFile is not null && File.Exists(state.GraphFile))
+        {
+            var sameFile = _graph is not null && _graphFile is not null
+                && string.Equals(Path.GetFullPath(state.GraphFile), Path.GetFullPath(_graphFile), StringComparison.OrdinalIgnoreCase);
+            if (_graph is null || (sameFile && !Nullable.Equals(_graphBounds, state.Bounds)))
+            {
+                // Сценарий хранит границы среза: без них локальные id узлов/рёбер
+                // применились бы к другому графу и маршрут мог бы пропасть.
+                LoadGraphFile(state.GraphFile, state.Bounds);
+            }
+        }
+
         if (_graph is null)
         {
-            if (state.GraphFile is not null && File.Exists(state.GraphFile))
-            {
-                LoadGraphFile(state.GraphFile);
-            }
-
-            if (_graph is null)
-            {
-                MessageBox.Show("Сначала загрузите граф.", "Не удалось загрузить сценарий", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
+            MessageBox.Show("Сначала загрузите граф.", "Не удалось загрузить сценарий", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
         }
 
         if (state.Validate(_graph.NodeCount, _graph.EdgeCount) is { } invalid)
@@ -716,6 +722,7 @@ public partial class MainWindow : Window
         {
             _graph = GraphStore.Load(path, bounds);
             _graphFile = path;
+            _graphBounds = bounds;
         }
         catch (CoreException error)
         {
@@ -1404,6 +1411,11 @@ public partial class MainWindow : Window
             DrawBottleneck(null);
             _lastAlternatives = Array.Empty<Route>();
             AlternativesList.ItemsSource = null;
+            if (TryRetryOnWholeGraphAfterFailure())
+            {
+                return;
+            }
+
             Status("Маршрут не найден: все варианты перекрыты или не проходят по габаритам.");
             return;
         }
@@ -1412,6 +1424,108 @@ public partial class MainWindow : Window
         ShowRoute(route);
         ShowConvoy(scenario, cost, route);
         ShowAlternatives(scenario, cost);
+    }
+
+    /// <summary>
+    /// На срезе объезд мог оказаться за границей загруженной области. Предлагаем загрузить
+    /// весь граф, перенеся точки, перекрытия и ёмкости по их географическому положению.
+    /// </summary>
+    private bool TryRetryOnWholeGraphAfterFailure()
+    {
+        if (_graphBounds is null || _graph is null || _graphFile is null || _from is null || _to is null)
+        {
+            return false;
+        }
+
+        var answer = MessageBox.Show(
+            this,
+            $"В загруженной области ({_graph.EdgeCount:N0} рёбер) маршрут не найден: ограничения перекрыли все пути внутри среза.\n\n" +
+            "Загрузить весь граф и пересчитать с теми же точками?",
+            "Маршрут не найден в срезе",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+        if (answer != MessageBoxResult.Yes)
+        {
+            return false;
+        }
+
+        var oldGraph = _graph;
+        var fromPosition = oldGraph.Position(_from.Value);
+        var toPosition = oldGraph.Position(_to.Value);
+        var oldBlocked = _blocked.ToList();
+        var oldCapacity = _capacityOverrides.ToList();
+
+        LoadGraphFile(_graphFile);
+        if (_graph is null)
+        {
+            return true;
+        }
+
+        _blocked.Clear();
+        foreach (var id in oldBlocked)
+        {
+            foreach (var mapped in MapEdgesByIdentity(oldGraph, id))
+            {
+                _blocked.Add(mapped);
+            }
+        }
+
+        _capacityOverrides.Clear();
+        foreach (var (id, capacity) in oldCapacity)
+        {
+            foreach (var mapped in MapEdgesByIdentity(oldGraph, id))
+            {
+                _capacityOverrides[mapped] = capacity;
+            }
+        }
+
+        _from = PathFinder.NearestNode(_graph, fromPosition);
+        _to = PathFinder.NearestNode(_graph, toPosition);
+        DrawBlocked();
+        DrawCapacityOverrides();
+        DrawMarkers();
+        ComputeRoute();
+        if (_lastRoute is { } route)
+        {
+            FitToRoute(route);
+        }
+
+        return true;
+    }
+
+    /// <summary>Находит в текущем графе рёбра, совпадающие с ребром старого графа по геометрии.</summary>
+    private List<int> MapEdgesByIdentity(RoadGraph source, int edgeId)
+    {
+        var result = new List<int>();
+        if (_graph is null)
+        {
+            return result;
+        }
+
+        var edge = source.Edge(new EdgeId(edgeId));
+        var fromPosition = source.Position(edge.From);
+        var toPosition = source.Position(edge.To);
+        var from = PathFinder.NearestNode(_graph, fromPosition);
+        var to = PathFinder.NearestNode(_graph, toPosition);
+        if (GeoMath.DistanceMeters(_graph.Position(from), fromPosition) > 1.0
+            || GeoMath.DistanceMeters(_graph.Position(to), toPosition) > 1.0)
+        {
+            return result;
+        }
+
+        foreach (var candidate in _graph.OutgoingEdges(from))
+        {
+            var other = _graph.Edge(new EdgeId(candidate));
+            if (other.To == to
+                && other.Class == edge.Class
+                && other.Flags == edge.Flags
+                && Math.Abs(other.Length.Value - edge.Length.Value) < 0.05)
+            {
+                result.Add(candidate);
+            }
+        }
+
+        return result;
     }
 
     /// <summary>Колонна: прибытие последней машины, ожидание и узкое место.</summary>

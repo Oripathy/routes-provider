@@ -381,6 +381,50 @@ public static class DataCoverageChecks
         Check.Equal(true, state.Validate(10, 10) is null);
     }
 
+    public static void ScenarioStoreRoundTripsSliceBounds()
+    {
+        var path = Path.Combine(CheckTemp.Directory(), $"scenario-bounds-{Guid.NewGuid():N}.json");
+        var legacy = Path.Combine(CheckTemp.Directory(), $"scenario-legacy-{Guid.NewGuid():N}.json");
+        try
+        {
+            var vehicle = new Vehicle(Meters.Create(3), Meters.Create(2.5), 10, Kph.Create(60));
+            var state = new ScenarioState(
+                vehicle,
+                0.5,
+                new[] { new EdgeId(4) },
+                new Dictionary<EdgeId, int> { [new EdgeId(5)] = 300 },
+                new NodeId(1),
+                new NodeId(2),
+                "moscow.graph.bin",
+                new GraphBounds(55.64702, 37.81832, 55.69087, 37.892));
+            ScenarioStore.Save(state, path);
+            var loaded = ScenarioStore.Load(path);
+            Check.Equal(true, loaded.Bounds is not null);
+            Check.Equal(55.64702, loaded.Bounds!.Value.MinLat);
+            Check.Equal(37.81832, loaded.Bounds.Value.MinLon);
+            Check.Equal(55.69087, loaded.Bounds.Value.MaxLat);
+            Check.Equal(37.892, loaded.Bounds.Value.MaxLon);
+
+            File.WriteAllText(
+                legacy,
+                "{\"version\":1,\"load\":0.5,\"graphFile\":\"moscow.graph.bin\",\"vehicle\":{\"heightM\":3,\"widthM\":2.5,\"weightTonnes\":10,\"maxSpeedKph\":60,\"count\":1,\"headwaySeconds\":0}}");
+            var old = ScenarioStore.Load(legacy);
+            Check.Equal(true, old.Bounds is null);
+        }
+        finally
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+
+            if (File.Exists(legacy))
+            {
+                File.Delete(legacy);
+            }
+        }
+    }
+
     public static void ExporterGeoJsonPropertiesAndRoute()
     {
         var builder = new RoadGraphBuilder();

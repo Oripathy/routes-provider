@@ -18,7 +18,8 @@ public sealed record ScenarioState(
     IReadOnlyDictionary<EdgeId, int> Capacity,
     NodeId? From,
     NodeId? To,
-    string? GraphFile)
+    string? GraphFile,
+    GraphBounds? Bounds = null)
 {
     /// <summary>Собирает сценарий для расчёта.</summary>
     public Scenario ToScenario()
@@ -101,6 +102,15 @@ public static class ScenarioStore
             To = state.To?.Value,
             Blocked = state.Blocked.Select(edge => edge.Value).ToArray(),
             Capacity = state.Capacity.ToDictionary(pair => pair.Key.Value, pair => pair.Value),
+            Bounds = state.Bounds is { } bounds
+                ? new BoundsDto
+                {
+                    MinLat = bounds.MinLat,
+                    MinLon = bounds.MinLon,
+                    MaxLat = bounds.MaxLat,
+                    MaxLon = bounds.MaxLon,
+                }
+                : null,
             Vehicle = new VehicleDto
             {
                 HeightM = state.Vehicle.Height.Value,
@@ -162,7 +172,10 @@ public static class ScenarioStore
             capacity,
             dto.From is { } from ? new NodeId(from) : null,
             dto.To is { } to ? new NodeId(to) : null,
-            dto.GraphFile);
+            dto.GraphFile,
+            dto.Bounds is { } b
+                ? new GraphBounds(b.MinLat, b.MinLon, b.MaxLat, b.MaxLon)
+                : null);
     }
 
     private sealed class ScenarioDto
@@ -181,7 +194,20 @@ public static class ScenarioStore
 
         public Dictionary<int, int>? Capacity { get; set; }
 
+        public BoundsDto? Bounds { get; set; }
+
         public VehicleDto? Vehicle { get; set; }
+    }
+
+    private sealed class BoundsDto
+    {
+        public double MinLat { get; set; }
+
+        public double MinLon { get; set; }
+
+        public double MaxLat { get; set; }
+
+        public double MaxLon { get; set; }
     }
 
     private sealed class VehicleDto

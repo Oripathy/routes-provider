@@ -129,6 +129,8 @@ var checks = new (string Name, Action Body)[]
     ("Адреса: форматирование и нормализация ё/е", AddressChecks.AddressTextFormatsAndNormalizes),
     ("Адреса: поиск подсказок и ранжирование", AddressChecks.AddressIndexSearchRanksAndNormalizes),
     ("Адреса: сохранение, загрузка, битый файл", AddressChecks.AddressStoreRoundtripAndCorruptFile),
+
+    ("Сценарий: границы среза сохраняются и загружаются", DataCoverageChecks.ScenarioStoreRoundTripsSliceBounds),
 };
 
 var failed = 0;
