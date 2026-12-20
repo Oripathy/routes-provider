@@ -118,6 +118,7 @@ var checks = new (string Name, Action Body)[]
     ("Оракул: колонна — независимая формула", OracleChecks.RandomConvoyMatchesIndependentFormula),
     ("Оракул: случайные графы — roundtrip хранилища", OracleChecks.GraphStoreFuzzRoundtrip),
     ("Оракул: экспорт не зависит от культуры", OracleChecks.ExporterOracleStableUnderCulture),
+    ("Ручной расчёт: маршрут, время, повороты, светофоры", OracleChecks.HandCalculatedRouteTimeAndPath),
 };
 
 var failed = 0;

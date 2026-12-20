@@ -18,6 +18,59 @@ namespace WRoutes.Core.Checks;
 /// </summary>
 public static class OracleChecks
 {
+    public static void HandCalculatedRouteTimeAndPath()
+    {
+        // Ручной эталон. Загрузка 0.5, скорость машины 60 км/ч:
+        //   скорость 60 → 60·(1−0.5·0.5)=45 км/ч=12.5 м/с; скорость 40 → 30 км/ч=8.333… м/с;
+        //   светофор +15 с; правый поворот +3 с, левый +10 с, прямо 0 с.
+        //
+        // Прямой маршрут A→C→B (2800 м, скорость 40, по светофору на каждом ребре):
+        //   1400/8.3333 + 15 = 183 с; 1400/8.3333 + 15 = 183 с; прямо 0 с → 366 с.
+        // Объезд A→N→P→B (3468 м, скорость 60, без светофоров):
+        //   A→N север: 1112/12.5 = 88.96 с;
+        //   N→P восток (правый поворот, +3 с): 99.52 + 3 = 102.52 с;
+        //   P→B юг (правый поворот, +3 с): 88.96 + 3 = 91.96 с;
+        //   итого 88.96 + 102.52 + 91.96 = 283.44 с.
+        // Объезд длиннее (3468 > 2800 м), но быстрее (283.44 < 366 с) — выбирается он.
+        var builder = new RoadGraphBuilder();
+        var a = GeoPoint.Create(56.000, 92.000);
+        var b = GeoPoint.Create(56.000, 92.020);
+        var c = GeoPoint.Create(56.000, 92.010);
+        var n = GeoPoint.Create(56.010, 92.000);
+        var p = GeoPoint.Create(56.010, 92.020);
+        var nodeA = builder.AddNode(a);
+        var nodeB = builder.AddNode(b);
+        var nodeC = builder.AddNode(c);
+        var nodeN = builder.AddNode(n);
+        var nodeP = builder.AddNode(p);
+
+        Add(builder, nodeA, nodeC, a, c, 1400, 40, signals: 1); // ребро 0: A→C
+        Add(builder, nodeC, nodeB, c, b, 1400, 40, signals: 1); // ребро 1: C→B
+        Add(builder, nodeA, nodeN, a, n, 1112, 60, signals: 0); // ребро 2: A→N
+        Add(builder, nodeN, nodeP, n, p, 1244, 60, signals: 0); // ребро 3: N→P
+        Add(builder, nodeP, nodeB, p, b, 1112, 60, signals: 0); // ребро 4: P→B
+        var graph = builder.Build();
+
+        var scenario = new Scenario(new Vehicle(Meters.Create(3), Meters.Create(2.5), 10, Kph.Create(60)))
+        {
+            Load = 0.5,
+        };
+        var cost = new CostModel();
+        var route = PathFinder.Shortest(graph, scenario, cost, nodeA, nodeB);
+
+        Check.Equal(true, route is not null);
+        Check.Equal(
+            true,
+            route!.Edges.SequenceEqual(new[] { new EdgeId(2), new EdgeId(3), new EdgeId(4) }));
+        Check.Equal(true, Math.Abs(route.Time.Value - 283.44) < 0.01);
+        Check.Equal(true, Math.Abs(route.Distance.Value - 3468) < 0.01);
+
+        var aStar = PathFinder.ShortestAStar(graph, scenario, cost, nodeA, nodeB);
+        Check.Equal(true, aStar is not null);
+        Check.Equal(true, Math.Abs(aStar!.Time.Value - 283.44) < 0.01);
+        Check.Equal(true, aStar.Edges.SequenceEqual(route.Edges));
+    }
+
     public static void RandomGraphsDijkstraAStarAndFloyd()
     {
         for (var seed = 1; seed <= 30; seed++)
@@ -545,6 +598,31 @@ public static class OracleChecks
             edgePath.RemoveAt(edgePath.Count - 1);
             visited[edge.To.Value] = false;
         }
+    }
+
+    private static void Add(
+        RoadGraphBuilder builder,
+        NodeId from,
+        NodeId to,
+        GeoPoint a,
+        GeoPoint b,
+        double lengthMeters,
+        double speedKph,
+        byte signals)
+    {
+        builder.AddEdge(
+            from,
+            to,
+            Meters.Create(lengthMeters),
+            Kph.Create(speedKph),
+            lanes: 1,
+            signals,
+            VehiclesPerHour.Create(900),
+            maxHeight: null,
+            maxWeight: null,
+            RoadClass.Primary,
+            EdgeFlags.None,
+            new[] { a, b });
     }
 
     private static void Allocate(
