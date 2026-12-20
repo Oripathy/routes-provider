@@ -144,3 +144,5 @@ Native с .NET-биндингом и своим WPF-хостом (вариант
 2. Финальные скриншоты и обновление README.
 
 - **Тёмная тема**: 	ools/fetch_vector_map.py сохраняет и style.template.json (light, liberty), и style.dark.template.json (OpenFreeMap dark); чекбокс «Тёмная тема» в шапке вызывает NativeMapController.SetStyle, после MapStyleLoaded слои WRoutes пересоздаются и данные перерисовываются, камера не сбрасывается. Проверено: тёмный стиль, маршрут и маркеры на месте, скриншот docs/screenshots/maplibre-dark.png.
+
+- **Москва**: к тайлам добавлен город (bbox 37.15..38.05, 55.50..56.00, z0-14) — 2418 тайлов (набор карты ~161 МБ); граф из BBBike Moscow.osm.pbf — 271 183 узла, 608 988 рёбер, 11,8 МБ; маршрут Кремль → Хамовники 5,7 км / 9,3 мин, 101 участок. Скриншот docs/screenshots/maplibre-moscow.png.
