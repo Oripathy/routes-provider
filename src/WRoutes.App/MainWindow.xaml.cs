@@ -17,6 +17,7 @@ using WRoutes.Core.Routing;
 using WRoutes.Core.Scenarios;
 using WRoutes.Core.Units;
 using WRoutes.Data.Export;
+using WRoutes.Data.Addressing;
 using WRoutes.Data.Storage;
 
 namespace WRoutes.App;
@@ -46,10 +47,21 @@ public partial class MainWindow : Window
     private bool _closed;
     private bool _themeSwitching;
     private SimulationConfig _config = new();
+    private AddressIndex? _addresses;
+    private IReadOnlyList<AddressEntry> _addressSuggestions = Array.Empty<AddressEntry>();
+    private readonly System.Windows.Threading.DispatcherTimer _addressTimer;
+    private System.Windows.Controls.TextBox? _activeAddressBox;
+    private bool _suppressAddressTextChanged;
 
     public MainWindow()
     {
         InitializeComponent();
+        _addressTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+        _addressTimer.Tick += (_, _) =>
+        {
+            _addressTimer.Stop();
+            RefreshAddressSuggestions();
+        };
         _config = LoadStartupConfig();
         UpdateGraphChrome();
         PanelScroll.ScrollToTop();
@@ -691,6 +703,7 @@ public partial class MainWindow : Window
             return;
         }
 
+        LoadAddresses(path, bounds);
         _blocked.Clear();
         _capacityOverrides.Clear();
         _from = null;
@@ -710,6 +723,177 @@ public partial class MainWindow : Window
         Diag($"память графа: {GC.GetTotalMemory(false) / (1024 * 1024):0} МБ, узлов {_graph.NodeCount}, рёбер {_graph.EdgeCount}");
         UpdateGraphChrome();
         Diag($"загружен граф: рёбер {_graph.EdgeCount}");
+    }
+
+    /// <summary>Индекс адресов лежит рядом с графом: moscow.graph.bin → moscow.graph.addresses.bin.</summary>
+    private void LoadAddresses(string graphPath, GraphBounds? bounds)
+    {
+        _addresses = null;
+        _addressSuggestions = Array.Empty<AddressEntry>();
+        AddressPopup.IsOpen = false;
+        AddressSuggestions.ItemsSource = null;
+        _activeAddressBox = null;
+        _suppressAddressTextChanged = true;
+        AddressABox.Text = string.Empty;
+        AddressBBox.Text = string.Empty;
+        _suppressAddressTextChanged = false;
+        try
+        {
+            var addressPath = AddressStore.PathForGraph(graphPath);
+            if (!File.Exists(addressPath))
+            {
+                Diag($"адреса: файл не найден ({addressPath})");
+                return;
+            }
+
+            IEnumerable<AddressEntry> entries = AddressStore.Load(addressPath);
+            if (bounds is { } b)
+            {
+                entries = entries.Where(entry =>
+                    entry.Position.Lat >= b.MinLat && entry.Position.Lat <= b.MaxLat &&
+                    entry.Position.Lon >= b.MinLon && entry.Position.Lon <= b.MaxLon);
+            }
+
+            _addresses = new AddressIndex(entries);
+            Diag($"адреса: {_addresses.Count} из {addressPath}");
+        }
+        catch (Exception error)
+        {
+            Diag($"адреса не загружены: {error.Message}");
+        }
+    }
+
+    private void OnAddressGotFocus(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.TextBox box)
+        {
+            _activeAddressBox = box;
+        }
+    }
+
+    private void OnAddressTextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
+    {
+        if (_suppressAddressTextChanged)
+        {
+            return;
+        }
+
+        if (sender is System.Windows.Controls.TextBox box)
+        {
+            _activeAddressBox = box;
+        }
+
+        _addressTimer.Stop();
+        _addressTimer.Start();
+    }
+
+    private void RefreshAddressSuggestions()
+    {
+        var box = _activeAddressBox ?? AddressABox;
+        var query = box.Text.Trim();
+        if (_addresses is null || query.Length < 2)
+        {
+            CloseAddressPopup();
+            return;
+        }
+
+        _addressSuggestions = _addresses.Search(query, 8);
+        if (_addressSuggestions.Count == 0)
+        {
+            CloseAddressPopup();
+            return;
+        }
+
+        AddressSuggestions.ItemsSource = _addressSuggestions.Select(entry => entry.Text).ToList();
+        AddressSuggestions.SelectedIndex = -1;
+        AddressPopup.PlacementTarget = box;
+        AddressPopup.Width = Math.Max(box.ActualWidth, 300);
+        AddressPopup.IsOpen = true;
+    }
+
+    private void CloseAddressPopup()
+    {
+        AddressPopup.IsOpen = false;
+        _addressSuggestions = Array.Empty<AddressEntry>();
+        AddressSuggestions.ItemsSource = null;
+    }
+
+    private void OnAddressKeyDown(object sender, KeyEventArgs e)
+    {
+        if (!AddressPopup.IsOpen || _addressSuggestions.Count == 0)
+        {
+            return;
+        }
+
+        if (e.Key == Key.Down)
+        {
+            AddressSuggestions.SelectedIndex = Math.Min(AddressSuggestions.SelectedIndex + 1, _addressSuggestions.Count - 1);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Up)
+        {
+            AddressSuggestions.SelectedIndex = Math.Max(AddressSuggestions.SelectedIndex - 1, 0);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Enter)
+        {
+            ChooseAddress(AddressSuggestions.SelectedIndex >= 0 ? AddressSuggestions.SelectedIndex : 0);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            CloseAddressPopup();
+            e.Handled = true;
+        }
+    }
+
+    private void OnAddressSuggestionClick(object sender, MouseButtonEventArgs e)
+    {
+        if (AddressSuggestions.SelectedIndex >= 0)
+        {
+            ChooseAddress(AddressSuggestions.SelectedIndex);
+        }
+    }
+
+    private void ChooseAddress(int index)
+    {
+        if (index < 0 || index >= _addressSuggestions.Count)
+        {
+            return;
+        }
+
+        var entry = _addressSuggestions[index];
+        var box = _activeAddressBox ?? AddressABox;
+        var isFirst = ReferenceEquals(box, AddressABox);
+        CloseAddressPopup();
+
+        if (_graph is null)
+        {
+            Status("Сначала загрузите граф.");
+            return;
+        }
+
+        _suppressAddressTextChanged = true;
+        box.Text = entry.Text;
+        _suppressAddressTextChanged = false;
+
+        var node = PathFinder.NearestNode(_graph, entry.Position);
+        if (isFirst)
+        {
+            _from = node;
+            ModeB.IsChecked = true;
+        }
+        else
+        {
+            _to = node;
+        }
+
+        DrawMarkers();
+        ClearFlowResult();
+        RecomputeIfReady();
+        _controller.SetView(entry.Position.Lat, entry.Position.Lon, 16);
+        Status($"Точка {(isFirst ? "А" : "Б")}: {entry.Text} (узел {node.Value}).");
+        Diag($"адрес → точка {(isFirst ? "А" : "Б")}: {entry.Text} ({entry.Position.Lat:0.######},{entry.Position.Lon:0.######}), узел {node.Value}");
     }
 
     /// <summary>Диагностика запуска: во временную папку, а если она закрыта — рядом с exe.</summary>

@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.IO.Compression;
 using WRoutes.Core;
 using WRoutes.Core.Units;
+using WRoutes.Data.Addressing;
 
 namespace WRoutes.Data.Osm.Pbf;
 
@@ -284,17 +285,28 @@ public static class OsmPbfReader
         }
 
         extract.NodeRecords++;
-        if (nodeFilter is not null && !nodeFilter.Contains(id))
+        var tags = ReadTags(strings, keys, values);
+        var address = AddressFromTags(tags);
+        var needed = nodeFilter is null || nodeFilter.Contains(id);
+        if (!needed && address is null)
         {
             return;
         }
 
-        extract.Nodes[id] = ToGeoPoint(lat, lon, granularity, latOffset, lonOffset);
+        var position = ToGeoPoint(lat, lon, granularity, latOffset, lonOffset);
+        if (needed)
+        {
+            extract.Nodes[id] = position;
+        }
 
-        var tags = ReadTags(strings, keys, values);
-        if (tags.TryGetValue("highway", out var highway) && highway == "traffic_signals")
+        if (needed && tags.TryGetValue("highway", out var highway) && highway == "traffic_signals")
         {
             extract.Signals.Add(id);
+        }
+
+        if (address is not null)
+        {
+            extract.AddressNodes.Add(new OsmAddressNode(position, address));
         }
     }
 
@@ -353,6 +365,11 @@ public static class OsmPbfReader
             extract.NodeRecords++;
 
             var isSignal = false;
+            string? house = null;
+            string? street = null;
+            string? city = null;
+            string? place = null;
+            string? name = null;
             while (kv < keysValues.Length && keysValues[kv] != 0)
             {
                 if (kv + 1 >= keysValues.Length)
@@ -362,9 +379,35 @@ public static class OsmPbfReader
 
                 var keyIndex = (int)keysValues[kv];
                 var valueIndex = (int)keysValues[kv + 1];
-                if (IsTrafficSignal(strings, keyIndex, valueIndex))
+                if (keyIndex < strings.Length && valueIndex < strings.Length)
                 {
-                    isSignal = true;
+                    var key = strings[keyIndex];
+                    var value = strings[valueIndex];
+                    switch (key)
+                    {
+                        case "highway":
+                            if (value == "traffic_signals")
+                            {
+                                isSignal = true;
+                            }
+
+                            break;
+                        case "addr:housenumber":
+                            house = value;
+                            break;
+                        case "addr:street":
+                            street = value;
+                            break;
+                        case "addr:city":
+                            city = value;
+                            break;
+                        case "addr:place":
+                            place = value;
+                            break;
+                        case "name":
+                            name = value;
+                            break;
+                    }
                 }
 
                 kv += 2;
@@ -375,15 +418,26 @@ public static class OsmPbfReader
                 kv++;
             }
 
-            if (nodeFilter is not null && !nodeFilter.Contains(id))
+            var address = AddressText.Format(city, place, street, house, name);
+            var needed = nodeFilter is null || nodeFilter.Contains(id);
+            if (!needed && address is null)
             {
                 continue;
             }
 
-            extract.Nodes[id] = ToGeoPoint(lat, lon, granularity, latOffset, lonOffset);
-            if (isSignal)
+            var position = ToGeoPoint(lat, lon, granularity, latOffset, lonOffset);
+            if (needed)
             {
-                extract.Signals.Add(id);
+                extract.Nodes[id] = position;
+                if (isSignal)
+                {
+                    extract.Signals.Add(id);
+                }
+            }
+
+            if (address is not null)
+            {
+                extract.AddressNodes.Add(new OsmAddressNode(position, address));
             }
         }
     }
@@ -421,9 +475,14 @@ public static class OsmPbfReader
         extract.WayRecords++;
         var tags = ReadTags(strings, keys, values);
         var attributes = TagMapping.ParseRoadWay(tags);
+        var address = AddressFromTags(tags);
         if (attributes is null)
         {
             extract.SkippedWays++;
+        }
+
+        if (attributes is null && address is null)
+        {
             return;
         }
 
@@ -437,7 +496,30 @@ public static class OsmPbfReader
             extract.NeededNodes.Add(accumulated);
         }
 
-        extract.Ways.Add(new RoadWay(id, refs, attributes.Value));
+        if (attributes is { } road)
+        {
+            extract.Ways.Add(new RoadWay(id, refs, road));
+        }
+
+        if (address is not null)
+        {
+            extract.AddressWays.Add(new OsmAddressWay(id, refs, address));
+        }
+    }
+
+    private static string? AddressFromTags(IReadOnlyDictionary<string, string> tags)
+    {
+        if (!tags.TryGetValue("addr:housenumber", out var house))
+        {
+            return null;
+        }
+
+        return AddressText.Format(
+            tags.GetValueOrDefault("addr:city"),
+            tags.GetValueOrDefault("addr:place"),
+            tags.GetValueOrDefault("addr:street"),
+            house,
+            tags.GetValueOrDefault("name"));
     }
 
     private static Dictionary<string, string> ReadTags(string[] strings, ReadOnlySpan<byte> keys, ReadOnlySpan<byte> values)

@@ -125,6 +125,10 @@ var checks = new (string Name, Action Body)[]
     ("Конфиг: JSON roundtrip и отсутствие файла", ConfigChecks.JsonRoundtripAndMissingFile),
     ("Конфиг: битый JSON и неверные значения", ConfigChecks.BrokenJsonAndInvalidFileRejected),
     ("Конфиг: влияет на время, запас высоты и поток", ConfigChecks.ConfigChangesCostPassabilityAndFlow),
+
+    ("Адреса: форматирование и нормализация ё/е", AddressChecks.AddressTextFormatsAndNormalizes),
+    ("Адреса: поиск подсказок и ранжирование", AddressChecks.AddressIndexSearchRanksAndNormalizes),
+    ("Адреса: сохранение, загрузка, битый файл", AddressChecks.AddressStoreRoundtripAndCorruptFile),
 };
 
 var failed = 0;

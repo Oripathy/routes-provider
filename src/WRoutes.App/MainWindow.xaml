@@ -146,6 +146,25 @@
                                 <TextBox x:Name="CapacityBox" Text="300"/>
                             </StackPanel>
                             <Button Content="Сбросить правки" Click="OnResetBlocked" Margin="0"/>
+
+                            <TextBlock Text="ПОИСК ПО АДРЕСУ" Style="{StaticResource CardTitle}" Margin="0,12,0,2"/>
+                            <TextBlock Text="Точка А — адрес"/>
+                            <TextBox x:Name="AddressABox" TextChanged="OnAddressTextChanged"
+                                     GotFocus="OnAddressGotFocus" PreviewKeyDown="OnAddressKeyDown"/>
+                            <TextBlock Text="Точка Б — адрес"/>
+                            <TextBox x:Name="AddressBBox" TextChanged="OnAddressTextChanged"
+                                     GotFocus="OnAddressGotFocus" PreviewKeyDown="OnAddressKeyDown"/>
+                            <TextBlock Text="Начните вводить улицу и дом — появятся подсказки. Выбор мышью, ↑/↓ и Enter."
+                                       FontSize="11" Foreground="#7C8794" TextWrapping="Wrap"/>
+                            <Popup x:Name="AddressPopup" Placement="Bottom" StaysOpen="False" AllowsTransparency="True"
+                                   PopupAnimation="Fade">
+                                <Border Background="#151A21" BorderBrush="#2A323D" BorderThickness="1"
+                                        CornerRadius="6" Padding="2" MaxHeight="270">
+                                    <ListBox x:Name="AddressSuggestions" Background="Transparent"
+                                             Foreground="#E8EDF4" BorderThickness="0"
+                                             PreviewMouseLeftButtonUp="OnAddressSuggestionClick"/>
+                                </Border>
+                            </Popup>
                         </StackPanel>
                     </Border>
 

@@ -8,6 +8,7 @@ using WRoutes.Core.Units;
 using WRoutes.Data.Osm;
 using WRoutes.Data.Osm.Pbf;
 using WRoutes.Data.Storage;
+using WRoutes.Data.Addressing;
 
 var graphPath = Argument(args, "--graph");
 if (graphPath is not null)
@@ -70,14 +71,23 @@ Console.WriteLine($"проход 2: узлы ({extract.NeededNodes.Count} нуж
 var nodes = OsmPbfReader.ReadNodes(pbfPath, extract.NeededNodes);
 extract.Nodes = nodes.Nodes;
 extract.Signals = nodes.Signals;
+extract.AddressNodes.AddRange(nodes.AddressNodes);
 Console.WriteLine(
-    $"узлы: прочитано {nodes.NodeRecords}, в памяти {extract.Nodes.Count}, светофоров {extract.Signals.Count} — " +
+    $"узлы: прочитано {nodes.NodeRecords}, в памяти {extract.Nodes.Count}, светофоров {extract.Signals.Count}, " +
+    $"адресных узлов {nodes.AddressNodes.Count} — " +
     $"{stopwatch.ElapsedMilliseconds} мс");
 
 var (graph, stats) = GraphBuilder.Build(extract);
 Console.WriteLine(
     $"граф: узлов {stats.Nodes}, рёбер {stats.Edges}, длиной {stats.LengthKm:0.0} км; " +
     $"путей использовано {stats.WaysUsed}, пропущено {stats.WaysSkipped} — {stopwatch.ElapsedMilliseconds} мс");
+
+var addresses = BuildAddresses(extract, out var nodeAddresses, out var buildingAddresses);
+var addressPath = AddressStore.PathForGraph(outputPath);
+AddressStore.Save(addresses, addressPath);
+Console.WriteLine(
+    $"адреса: {addresses.Count} (точек {nodeAddresses}, зданий {buildingAddresses}) " +
+    $"→ {addressPath} ({new FileInfo(addressPath).Length / 1024.0:0} КБ) — {stopwatch.ElapsedMilliseconds} мс");
 
 var byClass = new Dictionary<RoadClass, int>();
 var withHeight = 0;
@@ -150,6 +160,43 @@ static void PrintRoute(RoadGraph graph, GeoPoint from, GeoPoint to)
     Console.WriteLine(
         $"проверочный маршрут: {route.Distance.Kilometers:0.0} км, " +
         $"{route.Time.Minutes:0.0} мин, участков {route.EdgeCount}");
+}
+
+static List<AddressEntry> BuildAddresses(OsmExtract extract, out int nodeCount, out int wayCount)
+{
+    var entries = new List<AddressEntry>(extract.AddressNodes.Count + extract.AddressWays.Count);
+    foreach (var node in extract.AddressNodes)
+    {
+        entries.Add(new AddressEntry(node.Text, node.Position));
+    }
+
+    nodeCount = extract.AddressNodes.Count;
+    wayCount = 0;
+    foreach (var way in extract.AddressWays)
+    {
+        var lat = 0.0;
+        var lon = 0.0;
+        var count = 0;
+        foreach (var id in way.Refs)
+        {
+            if (extract.Nodes.TryGetValue(id, out var point))
+            {
+                lat += point.Lat;
+                lon += point.Lon;
+                count++;
+            }
+        }
+
+        if (count == 0)
+        {
+            continue;
+        }
+
+        entries.Add(new AddressEntry(way.Text, GeoPoint.Create(lat / count, lon / count)));
+        wayCount++;
+    }
+
+    return entries;
 }
 
 static GeoPoint ParsePoint(string value)

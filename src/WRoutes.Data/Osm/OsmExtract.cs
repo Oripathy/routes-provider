@@ -30,6 +30,12 @@ public sealed class RoadWay
     public WayAttributes Attributes { get; }
 }
 
+/// <summary>Адресная точка OSM: отдельный узел с тегами addr:*.</summary>
+public sealed record OsmAddressNode(GeoPoint Position, string Text);
+
+/// <summary>Здание/объект с адресными тегами; координата — центр его вершин.</summary>
+public sealed record OsmAddressWay(long Id, long[] Refs, string Text);
+
 /// <summary>
 /// Результат прохода чтения. Первый проход заполняет <see cref="Ways"/> и
 /// <see cref="NeededNodes"/>, второй — <see cref="Nodes"/> и <see cref="Signals"/>.
@@ -37,6 +43,10 @@ public sealed class RoadWay
 public sealed class OsmExtract
 {
     public List<RoadWay> Ways { get; } = new();
+
+    public List<OsmAddressNode> AddressNodes { get; } = new();
+
+    public List<OsmAddressWay> AddressWays { get; } = new();
 
     public Dictionary<long, GeoPoint> Nodes { get; set; } = new();
 
