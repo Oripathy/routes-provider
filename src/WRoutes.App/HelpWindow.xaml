@@ -1,0 +1,79 @@
+<Window x:Class="WRoutes.App.HelpWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Справка WRoutes"
+        Width="680" Height="720" MinWidth="560" MinHeight="480"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False" Background="#0F1216">
+    <Window.Resources>
+        <Style TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#C9D2DD"/>
+        </Style>
+        <Style x:Key="H" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#E8EDF4"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Margin" Value="0,14,0,4"/>
+        </Style>
+        <Style x:Key="B" TargetType="TextBlock">
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Margin" Value="0,0,0,4"/>
+        </Style>
+    </Window.Resources>
+    <DockPanel Margin="18">
+        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+            <Button Content="Закрыть" IsCancel="True" IsDefault="True" Click="OnClose" Padding="18,6"
+                    Background="#2D7DF6" Foreground="White" BorderThickness="0" FontWeight="SemiBold"/>
+        </StackPanel>
+
+        <TextBlock DockPanel.Dock="Top" Text="WRoutes — краткая справка" FontSize="19" FontWeight="SemiBold"
+                   Foreground="#E8EDF4" Margin="0,0,0,2"/>
+        <TextBlock DockPanel.Dock="Top" Text="Что можно делать и что за что отвечает" Foreground="#7C8794"
+                   Margin="0,0,0,6"/>
+
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="0,0,10,0">
+
+                <TextBlock Style="{StaticResource H}" Text="С чего начать"/>
+                <TextBlock Style="{StaticResource B}"
+                           Text="1. Граф обычно уже загружен из папки data рядом с exe. Другой файл — кнопка «Загрузить граф» или меню «Граф»: «Загрузить видимую область» (срез по текущему масштабу) и «Загрузить весь граф»."/>
+                <TextBlock Style="{StaticResource B}"
+                           Text="2. Выберите «Точка А» и кликните по карте, затем «Точка Б» и кликните. Маршрут пересчитывается сразу; «Пересчитать» повторяет расчёт после изменения параметров."/>
+                <TextBlock Style="{StaticResource B}"
+                           Text="3. «Пропускная способность» считает поток между А и Б. На графах больше 100 тыс. рёбер сначала загрузите видимую область (срез)."/>
+                <TextBlock Style="{StaticResource B}"
+                           Text="4. «ВАРИАНТЫ» — альтернативные маршруты. Клик по строке показывает вариант на карте; он же используется для колонны и экспорта. «ПОТОКИ» — самые загруженные пути разложения потока."/>
+                <TextBlock Style="{StaticResource B}"
+                           Text="5. Меню «Сценарий» сохраняет и загружает машину, загрузку, перекрытия, ёмкости и точки. «Экспорт» — GeoJSON маршрута и CSV вариантов/потоков."/>
+
+                <TextBlock Style="{StaticResource H}" Text="Инструменты слева"/>
+                <TextBlock Style="{StaticResource B}"
+                           Text="«Точка А», «Точка Б» — начало и конец маршрута. «Перекрыть» — клик по ребру перекрывает/открывает участок. «Ёмкость» — введите авт/ч и кликните по ребру, чтобы переопределить расчётную ёмкость. «Сбросить правки» убирает все перекрытия и переопределения."/>
+
+                <TextBlock Style="{StaticResource H}" Text="Машина и колонна"/>
+                <TextBlock Style="{StaticResource B}"
+                           Text="«Высота, м» — проезд под maxheight разрешён, если высота машины + запас по высоте ≤ maxheight (запас 0.3 м по умолчанию, меняется в настройках). «Масса, т» — ограничение maxweight; при превышении участок запрещён."/>
+                <TextBlock Style="{StaticResource B}"
+                           Text="«Скорость, км/ч» — ограничение сверху: скорость участка = min(скорость дороги, скорость машины), затем снижается загруженностью, но не ниже минимальной скорости (5 км/ч по умолчанию)."/>
+                <TextBlock Style="{StaticResource B}"
+                           Text="«Машин в колонне» — при N машинах прибытие последней = время в пути + (N−1)×интервал; для одной машины растяжения нет. «Интервал в колонне, с» — собственный интервал; фактический берётся больше из него и интервала по ёмкости узкого места (3600 / ёмкость)."/>
+                <TextBlock Style="{StaticResource B}"
+                           Text="«Загруженность дорог» — от 0 до 100%. При 100% скорость снижается на loadFactor (0.5 = наполовину). Влияет на время и выбор маршрута, но не на ёмкость в авт/ч."/>
+
+                <TextBlock Style="{StaticResource H}" Text="Что учитывается в расчёте"/>
+                <TextBlock Style="{StaticResource B}"
+                           Text="Маршрут минимизирует время, а не расстояние. Время участка = длина / скорость + число светофоров × задержка (15 с по умолчанию). Повороты: прямо 0 с, направо 3 с, налево 10 с, разворот 25 с (по умолчанию)."/>
+                <TextBlock Style="{StaticResource B}"
+                           Text="«Колонна: прибытие» — последняя машина, «ожидание» — задержка из-за интервала по ёмкости, «узкое место» — участок с наибольшим интервалом. «Поток: Максимум» — Dinic, «МСФ» — поток минимальной стоимости (самый быстрый из максимальных), «среднее» — среднее время проезда потока."/>
+
+                <TextBlock Style="{StaticResource H}" Text="Настройки"/>
+                <TextBlock Style="{StaticResource B}"
+                           Text="Меню «Настройки → Параметры расчёта…»: задержки светофора и поворотов, loadFactor, минимальная скорость, запас по высоте, число вариантов, штраф альтернатив. Сохранение пишет WRoutes.config.json рядом с exe и пересчитывает маршрут, колонну и поток."/>
+
+                <TextBlock Style="{StaticResource H}" Text="Ограничения"/>
+                <TextBlock Style="{StaticResource B}" Margin="0,0,0,12"
+                           Text="Не читаются hgv/truck/goods=no, maxwidth, access, условные ограничения и ограничения на узлах; ширина машины задана 2.5 м. Поток не учитывает повороты и колонну. Альтернативы на графах больше 200 тыс. рёбер ищутся штрафным поиском, поток считается до 100 тыс. рёбер (или на срезе)."/>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

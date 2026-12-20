@@ -1394,6 +1394,12 @@ public partial class MainWindow : Window
         Status($"Пропускная способность: {minCost.Value.Value} авт/ч, среднее время {minCost.AverageTime.Minutes:0.0} мин.");
     }
 
+    /// <summary>Открывает краткую справку по приложению.</summary>
+    private void OnOpenHelp(object sender, RoutedEventArgs e)
+    {
+        new HelpWindow { Owner = this }.ShowDialog();
+    }
+
     /// <summary>Окно параметров расчёта; после сохранения пересчитываем маршрут и поток.</summary>
     private void OnOpenSettings(object sender, RoutedEventArgs e)
     {

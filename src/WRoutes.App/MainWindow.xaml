@@ -94,6 +94,8 @@
                     <CheckBox x:Name="DarkThemeBox" Content="Тёмная тема" Foreground="#C9D2DD"
                               VerticalAlignment="Center" Margin="0,0,12,0" Visibility="Collapsed"/>
                     <Button Content="Загрузить граф" Click="OnLoadGraph"/>
+                    <Button Content="ⓘ Справка" Click="OnOpenHelp"
+                            ToolTip="Что можно делать и что за что отвечает"/>
                     <Menu Background="Transparent" VerticalAlignment="Center">
                         <MenuItem Header="Граф" Foreground="#C9D2DD">
                             <MenuItem Header="Загрузить видимую область" Click="OnLoadVisibleArea"/>
