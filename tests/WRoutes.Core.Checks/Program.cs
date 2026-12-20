@@ -112,6 +112,12 @@ var checks = new (string Name, Action Body)[]
     ("Экспорт: GeoJSON свойства и координаты", DataCoverageChecks.ExporterGeoJsonPropertiesAndRoute),
     ("Экспорт: CSV маршрутов и пустой поток", DataCoverageChecks.ExporterRouteCsvAndEmptyFlowCsv),
     ("Экспорт: сортировка потока и базовая ёмкость", DataCoverageChecks.ExporterFlowCsvSortsAndUsesBaseCapacity),
+
+    ("Оракул: случайные графы — Дейкстра, A*, Флойд", OracleChecks.RandomGraphsDijkstraAStarAndFloyd),
+    ("Оракул: поток — разрезы и перебор путей", OracleChecks.RandomGraphsFlowAgainstOracles),
+    ("Оракул: колонна — независимая формула", OracleChecks.RandomConvoyMatchesIndependentFormula),
+    ("Оракул: случайные графы — roundtrip хранилища", OracleChecks.GraphStoreFuzzRoundtrip),
+    ("Оракул: экспорт не зависит от культуры", OracleChecks.ExporterOracleStableUnderCulture),
 };
 
 var failed = 0;
