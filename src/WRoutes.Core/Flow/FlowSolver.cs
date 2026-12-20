@@ -51,7 +51,7 @@ public static class FlowSolver
             return Empty();
         }
 
-        var passability = new Passability(scenario);
+        var passability = new Passability(scenario, cost.HeightClearance);
         var network = Build(graph, scenario, cost, passability);
 
         var flow = useCost

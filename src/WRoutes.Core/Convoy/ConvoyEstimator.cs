@@ -66,7 +66,7 @@ public static class ConvoyEstimator
         var vehicle = scenario.Vehicle;
         var vehicles = vehicle.Count;
         var departureHeadway = vehicle.Headway.Value;
-        var passability = new Passability(scenario);
+        var passability = new Passability(scenario, cost.HeightClearance);
 
         var legs = new List<ConvoyLeg>(route.Edges.Count);
         var travel = 0.0;

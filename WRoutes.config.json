@@ -1,0 +1,12 @@
+{
+  "signalDelaySeconds": 15,
+  "turnStraightSeconds": 0,
+  "turnRightSeconds": 3,
+  "turnLeftSeconds": 10,
+  "turnUturnSeconds": 25,
+  "loadFactor": 0.5,
+  "minimumSpeedKph": 5,
+  "heightClearanceMeters": 0.3,
+  "alternativeRoutes": 3,
+  "alternativePenaltyFactor": 3
+}

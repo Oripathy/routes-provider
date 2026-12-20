@@ -27,10 +27,12 @@ public sealed class Passability
     public const double HeightClearance = 0.3;
 
     private readonly Scenario _scenario;
+    private readonly Meters _heightClearance;
 
-    public Passability(Scenario scenario)
+    public Passability(Scenario scenario, Meters? heightClearance = null)
     {
         _scenario = scenario;
+        _heightClearance = heightClearance ?? Meters.Create(HeightClearance);
     }
 
     /// <summary>Проверяет ребро: перекрытие, высоту и массу.</summary>
@@ -43,7 +45,7 @@ public sealed class Passability
         }
 
         var vehicle = _scenario.Vehicle;
-        if (edge.MaxHeight is { } maxHeight && vehicle.Height.Value + HeightClearance > maxHeight.Value)
+        if (edge.MaxHeight is { } maxHeight && vehicle.Height.Value + _heightClearance.Value > maxHeight.Value)
         {
             reason = new BlockReason(
                 BlockKind.HeightLimit,

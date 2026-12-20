@@ -28,6 +28,9 @@
     <!-- Офлайн-набор карты (тайлы, глифы, спрайты, стиль) кладётся рядом с exe в map\ -->
     <Content Include="..\..\assets\map\**\*.*" Link="map\%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
+    <!-- Параметры расчёта: рядом с exe, редактируются из меню «Настройки». -->
+    <Content Include="..\..\WRoutes.config.json" Link="WRoutes.config.json"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
   </ItemGroup>
 
   <Target Name="CheckMapLibreNative" BeforeTargets="Build">

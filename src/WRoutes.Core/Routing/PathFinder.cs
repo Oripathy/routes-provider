@@ -451,7 +451,7 @@ public static class PathFinder
             Graph = graph;
             Scenario = scenario;
             Cost = cost;
-            Passability = new Passability(scenario);
+            Passability = new Passability(scenario, cost.HeightClearance);
 
             _approach = new double[graph.EdgeCount];
             _departure = new double[graph.EdgeCount];

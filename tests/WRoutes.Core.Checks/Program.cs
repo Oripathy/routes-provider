@@ -119,6 +119,12 @@ var checks = new (string Name, Action Body)[]
     ("Оракул: случайные графы — roundtrip хранилища", OracleChecks.GraphStoreFuzzRoundtrip),
     ("Оракул: экспорт не зависит от культуры", OracleChecks.ExporterOracleStableUnderCulture),
     ("Ручной расчёт: маршрут, время, повороты, светофоры", OracleChecks.HandCalculatedRouteTimeAndPath),
+
+    ("Конфиг: значения по умолчанию совпадают с моделью", ConfigChecks.DefaultsMatchCurrentModel),
+    ("Конфиг: проверка недопустимых значений", ConfigChecks.ValidationRejectsBadValues),
+    ("Конфиг: JSON roundtrip и отсутствие файла", ConfigChecks.JsonRoundtripAndMissingFile),
+    ("Конфиг: битый JSON и неверные значения", ConfigChecks.BrokenJsonAndInvalidFileRejected),
+    ("Конфиг: влияет на время, запас высоты и поток", ConfigChecks.ConfigChangesCostPassabilityAndFlow),
 };
 
 var failed = 0;

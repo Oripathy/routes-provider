@@ -23,11 +23,17 @@ public sealed class CostModel
     /// <summary>Во сколько раз загруженность снижает скорость при Load = 1.</summary>
     public double LoadFactor { get; init; } = 0.5;
 
+    /// <summary>Минимальная скорость даже при максимальной загруженности, км/ч.</summary>
+    public Kph MinimumSpeed { get; init; } = Kph.Create(5);
+
+    /// <summary>Запас по высоте для проходимости, метры.</summary>
+    public Meters HeightClearance { get; init; } = Meters.Create(0.3);
+
     /// <summary>Время проезда ребра с учётом загруженности и светофоров.</summary>
     public Seconds EdgeTime(Edge edge, double load)
     {
         var freeSpeed = Math.Min(edge.SpeedLimit.Value, VehicleSpeed.Value);
-        var effective = Math.Max(freeSpeed * (1 - (LoadFactor * load)), 5);
+        var effective = Math.Max(freeSpeed * (1 - (LoadFactor * load)), MinimumSpeed.Value);
         var seconds = edge.Length.Value / (effective / 3.6);
         return Seconds.Create(seconds + (edge.Signals * SignalDelay.Value));
     }

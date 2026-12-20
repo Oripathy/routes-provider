@@ -108,6 +108,9 @@
                             <MenuItem Header="Варианты в CSV…" Click="OnExportCsv"/>
                             <MenuItem Header="Потоки в CSV…" Click="OnExportFlowCsv"/>
                         </MenuItem>
+                        <MenuItem Header="Настройки" Foreground="#C9D2DD">
+                            <MenuItem Header="Параметры расчёта…" Click="OnOpenSettings"/>
+                        </MenuItem>
                     </Menu>
                 </StackPanel>
             </DockPanel>

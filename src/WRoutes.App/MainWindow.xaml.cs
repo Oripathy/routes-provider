@@ -9,6 +9,7 @@ using Maplibre.NativeFfi;
 using WRoutes.App.MapHost;
 using WRoutes.Core;
 using WRoutes.Core.Convoy;
+using WRoutes.Core.Config;
 using WRoutes.Core.Domain;
 using WRoutes.Core.Flow;
 using WRoutes.Core.Geo;
@@ -44,10 +45,12 @@ public partial class MainWindow : Window
     private bool _closing;
     private bool _closed;
     private bool _themeSwitching;
+    private SimulationConfig _config = new();
 
     public MainWindow()
     {
         InitializeComponent();
+        _config = LoadStartupConfig();
         UpdateGraphChrome();
         PanelScroll.ScrollToTop();
 
@@ -894,7 +897,7 @@ public partial class MainWindow : Window
         DrawRoute(route);
         ShowRoute(route);
         var scenario = BuildScenario();
-        var cost = new CostModel { VehicleSpeed = Kph.Create(Parse(SpeedBox.Text, 60)) };
+        var cost = BuildCostModel();
         ShowConvoy(scenario, cost, route);
     }
 
@@ -1179,7 +1182,7 @@ public partial class MainWindow : Window
         }
 
         var scenario = BuildScenario();
-        var cost = new CostModel { VehicleSpeed = Kph.Create(Parse(SpeedBox.Text, 60)) };
+        var cost = BuildCostModel();
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var route = PathFinder.Shortest(_graph, scenario, cost, _from.Value, _to.Value);
         _lastRoute = route;
@@ -1263,9 +1266,10 @@ public partial class MainWindow : Window
         // используем штрафной поиск — три Дейкстры вместо десятков.
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var fast = _graph.EdgeCount > 200_000;
+        var count = _config.AlternativeRoutes;
         var routes = fast
-            ? PathFinder.AlternativesByPenalty(_graph, scenario, cost, _from.Value, _to.Value, 3)
-            : PathFinder.Alternatives(_graph, scenario, cost, _from.Value, _to.Value, 3);
+            ? PathFinder.AlternativesByPenalty(_graph, scenario, cost, _from.Value, _to.Value, count, _config.AlternativePenaltyFactor)
+            : PathFinder.Alternatives(_graph, scenario, cost, _from.Value, _to.Value, count);
         Diag($"альтернативы ({(fast ? "штрафной" : "Yen")}): {routes.Count} за {watch.ElapsedMilliseconds} мс");
         _lastAlternatives = routes;
         AlternativesList.ItemsSource = routes.Count > 0
@@ -1363,7 +1367,7 @@ public partial class MainWindow : Window
         }
 
         var scenario = BuildScenario();
-        var cost = new CostModel { VehicleSpeed = Kph.Create(Parse(SpeedBox.Text, 60)) };
+        var cost = BuildCostModel();
         var watch = System.Diagnostics.Stopwatch.StartNew();
 
         var max = FlowSolver.MaxFlow(_graph, scenario, cost, _from.Value, _to.Value);
@@ -1386,6 +1390,65 @@ public partial class MainWindow : Window
 
         DrawFlows(minCost);
         Status($"Пропускная способность: {minCost.Value.Value} авт/ч, среднее время {minCost.AverageTime.Minutes:0.0} мин.");
+    }
+
+    /// <summary>Окно параметров расчёта; после сохранения пересчитываем маршрут и поток.</summary>
+    private void OnOpenSettings(object sender, RoutedEventArgs e)
+    {
+        var dialog = new SettingsWindow(_config) { Owner = this };
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        try
+        {
+            ConfigStore.Save(dialog.Config, ConfigStore.DefaultPath);
+        }
+        catch (Exception error)
+        {
+            MessageBox.Show(
+                this,
+                $"Не удалось сохранить параметры: {error.Message}",
+                "Параметры расчёта",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+            return;
+        }
+
+        _config = dialog.Config;
+        var hadFlow = _lastFlow is not null;
+        if (_graph is not null)
+        {
+            ClearFlowResult();
+            if (_from is not null && _to is not null)
+            {
+                ComputeRoute();
+                if (hadFlow && _graph.EdgeCount <= 100_000)
+                {
+                    OnFlow(this, new RoutedEventArgs());
+                }
+            }
+        }
+
+        Status("Параметры сохранены. Расчёт пересчитан.");
+        Diag("параметры расчёта изменены и сохранены");
+    }
+
+    private CostModel BuildCostModel() =>
+        _config.ToCostModel(Parse(SpeedBox.Text, 60));
+
+    private SimulationConfig LoadStartupConfig()
+    {
+        try
+        {
+            return ConfigStore.Load(ConfigStore.DefaultPath);
+        }
+        catch (Exception error)
+        {
+            Status($"Конфиг не прочитан, используются значения по умолчанию: {error.Message}");
+            return new SimulationConfig();
+        }
     }
 
     private double DistanceKm(IReadOnlyList<EdgeId> edges)
