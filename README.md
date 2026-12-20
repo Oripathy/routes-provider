@@ -7,10 +7,12 @@
 
 ## Готовая сборка
 
-**[Скачать WRoutes-exe.zip](release/WRoutes-exe.zip)** — ~300 МБ, self-contained win-x64
-(.NET 10 runtime не требуется). Файл хранится в Git LFS. На GitHub:
-[release/WRoutes-exe.zip](https://github.com/Oripathy/routes-provider/blob/main/release/WRoutes-exe.zip)
-(открыть и нажать **Download**).
+**[⬇ Скачать WRoutes-exe.zip напрямую](https://media.githubusercontent.com/media/Oripathy/routes-provider/main/release/WRoutes-exe.zip)**
+— ~317 МБ (332 325 628 байт), self-contained win-x64, .NET 10 runtime не требуется.
+Ссылка сразу начинает скачивание файла, без перехода на страницу GitHub.
+
+Если браузер не скачивает по прямой ссылке — [страница файла на GitHub](https://github.com/Oripathy/routes-provider/blob/main/release/WRoutes-exe.zip),
+на ней нужно нажать **Download**. Файл хранится в Git LFS.
 
 Как запустить:
 
