@@ -50,8 +50,10 @@ public partial class MainWindow : Window
     private AddressIndex? _addresses;
     private IReadOnlyList<AddressEntry> _addressSuggestions = Array.Empty<AddressEntry>();
     private readonly System.Windows.Threading.DispatcherTimer _addressTimer;
+    private readonly System.Windows.Threading.DispatcherTimer _loadTimer;
     private System.Windows.Controls.TextBox? _activeAddressBox;
     private bool _suppressAddressTextChanged;
+    private bool _suppressLoadRecompute;
 
     public MainWindow()
     {
@@ -61,6 +63,12 @@ public partial class MainWindow : Window
         {
             _addressTimer.Stop();
             RefreshAddressSuggestions();
+        };
+        _loadTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        _loadTimer.Tick += (_, _) =>
+        {
+            _loadTimer.Stop();
+            RecomputeIfReady();
         };
         _config = LoadStartupConfig();
         UpdateGraphChrome();
@@ -94,8 +102,12 @@ public partial class MainWindow : Window
             box.LostFocus += (_, _) => RecomputeIfReady();
         }
 
-        LoadSlider.ValueChanged += (_, _) => RecomputeIfReady();
-        LoadSlider.ValueChanged += (_, _) => UpdateLoadValueText();
+        // Процент обновляем сразу, а тяжёлый пересчёт — после отпускания слайдера
+        // (для клавиатуры/клика по шкале — через 250 мс после последнего изменения).
+        LoadSlider.ValueChanged += OnLoadSliderValueChanged;
+        LoadSlider.AddHandler(
+            System.Windows.Controls.Primitives.Thumb.DragCompletedEvent,
+            new System.Windows.Controls.Primitives.DragCompletedEventHandler(OnLoadSliderDragCompleted));
         UpdateLoadValueText();
 
         NativeMap.Loaded += (_, _) =>
@@ -580,7 +592,15 @@ public partial class MainWindow : Window
         DrawMarkers();
         ResetResults();
         ApplyVehicle(state.Vehicle);
-        LoadSlider.Value = state.Load;
+        _suppressLoadRecompute = true;
+        try
+        {
+            LoadSlider.Value = state.Load;
+        }
+        finally
+        {
+            _suppressLoadRecompute = false;
+        }
 
         _blocked.Clear();
         foreach (var edge in state.Blocked)
@@ -1643,6 +1663,31 @@ public partial class MainWindow : Window
             _ => "максимальная",
         };
         LoadValueText.Text = $"{percent}% · {word}";
+    }
+
+    private void OnLoadSliderValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        UpdateLoadValueText();
+        if (_suppressLoadRecompute)
+        {
+            return;
+        }
+
+        _loadTimer.Stop();
+        _loadTimer.Start();
+    }
+
+    private void OnLoadSliderDragCompleted(
+        object sender,
+        System.Windows.Controls.Primitives.DragCompletedEventArgs e)
+    {
+        if (_suppressLoadRecompute)
+        {
+            return;
+        }
+
+        _loadTimer.Stop();
+        RecomputeIfReady();
     }
 
     private SimulationConfig LoadStartupConfig()
