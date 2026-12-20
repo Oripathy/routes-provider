@@ -28,6 +28,8 @@ var checks = new (string Name, Action Body)[]
     ("GeoJSON: точка в порядке [долгота, широта]", GeoJsonChecks.PointUsesLonLatOrder),
     ("GeoJSON: линия и коллекция", GeoJsonChecks.LineAndCollectionAreValidJson),
     ("GeoJSON: формат не зависит от культуры", GeoJsonChecks.FormattingIsCultureIndependent),
+    ("Граф: обратное ребро двусторонней дороги", ReverseEdgeChecks.FindsReverseEdge),
+    ("Граф: у односторонней дороги обратного ребра нет", ReverseEdgeChecks.OneWayHasNoReverse),
 
     ("Время ребра: скорость, светофоры, загрузка", CostChecks.ComputesEdgeTime),
     ("Время ребра: загруженность замедляет", CostChecks.SlowsDownUnderLoad),

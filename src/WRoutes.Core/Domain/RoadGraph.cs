@@ -45,6 +45,41 @@ public sealed class RoadGraph
     /// <summary>Геометрия участка: от узла <c>From</c> к узлу <c>To</c>.</summary>
     public ReadOnlySpan<GeoPoint> Geometry(Edge edge) =>
         _geometry.AsSpan(edge.FirstGeometryPoint, edge.GeometryPointCount);
+
+    /// <summary>
+    /// Обратное ребро той же двусторонней дороги: из <c>To</c> в <c>From</c> с обратной
+    /// геометрией. Для односторонних рёбер возвращает null.
+    /// </summary>
+    public EdgeId? ReverseEdge(EdgeId id)
+    {
+        var edge = Edge(id);
+        var geometry = Geometry(edge);
+        if (geometry.Length == 0)
+        {
+            return null;
+        }
+
+        foreach (var candidate in OutgoingEdges(edge.To))
+        {
+            var other = Edge(new EdgeId(candidate));
+            if (other.From != edge.To || other.To != edge.From
+                || other.GeometryPointCount != edge.GeometryPointCount
+                || other.Class != edge.Class)
+            {
+                continue;
+            }
+
+            var otherGeometry = Geometry(other);
+            if (otherGeometry.Length > 0
+                && otherGeometry[0] == geometry[^1]
+                && otherGeometry[^1] == geometry[0])
+            {
+                return new EdgeId(candidate);
+            }
+        }
+
+        return null;
+    }
 }
 
 /// <summary>Сборщик графа: единственное место, где граф создаётся.</summary>

@@ -528,12 +528,20 @@ public partial class MainWindow : Window
         foreach (var edge in state.Blocked)
         {
             _blocked.Add(edge.Value);
+            if (_graph?.ReverseEdge(new EdgeId(edge.Value)) is { } blockedTwin)
+            {
+                _blocked.Add(blockedTwin.Value);
+            }
         }
 
         _capacityOverrides.Clear();
         foreach (var (edge, capacity) in state.Capacity)
         {
             _capacityOverrides[edge.Value] = capacity;
+            if (_graph?.ReverseEdge(new EdgeId(edge.Value)) is { } capacityTwin)
+            {
+                _capacityOverrides[capacityTwin.Value] = capacity;
+            }
         }
 
         _from = state.From;
@@ -652,6 +660,7 @@ public partial class MainWindow : Window
         _controller.SetGeoJson("wr-bottleneck", GeoJsonBuilder.Empty);
         _controller.SetGeoJson("wr-flow", GeoJsonBuilder.Empty);
         _controller.SetGeoJson("wr-capacity", GeoJsonBuilder.Empty);
+        _controller.SetGeoJson("wr-capacity-labels", GeoJsonBuilder.Empty);
         CapacityText.Text = "Переопределений ёмкости: 0";
         ConvoyText.Text = string.Empty;
         FlowText.Text = string.Empty;
@@ -896,9 +905,20 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (!_blocked.Remove(best))
+        // Двусторонняя дорога — это два направленных ребра: перекрываем/открываем оба,
+        // иначе встречное направление остаётся проезжим и маршрут не меняется.
+        var ids = PhysicalEdges(best);
+        var unblock = ids.Any(id => _blocked.Contains(id));
+        foreach (var id in ids)
         {
-            _blocked.Add(best);
+            if (unblock)
+            {
+                _blocked.Remove(id);
+            }
+            else
+            {
+                _blocked.Add(id);
+            }
         }
 
         DrawBlocked();
@@ -907,7 +927,32 @@ public partial class MainWindow : Window
             ComputeRoute();
         }
 
-        Status($"Перекрытий: {_blocked.Count}");
+        Status($"Перекрытий: {PhysicalCount(_blocked)}");
+    }
+
+    /// <summary>Направленные рёбра одной физической дороги: ребро и обратное к нему (если есть).</summary>
+    private List<int> PhysicalEdges(int edgeId)
+    {
+        var ids = new List<int> { edgeId };
+        if (_graph?.ReverseEdge(new EdgeId(edgeId)) is { } twin && twin.Value != edgeId)
+        {
+            ids.Add(twin.Value);
+        }
+
+        return ids;
+    }
+
+    /// <summary>Число физических участков (пара From→To и To→From считается одним).</summary>
+    private int PhysicalCount(IEnumerable<int> edgeIds)
+    {
+        var keys = new HashSet<int>();
+        foreach (var id in edgeIds)
+        {
+            var twin = _graph?.ReverseEdge(new EdgeId(id));
+            keys.Add(twin is { } other ? Math.Min(id, other.Value) : id);
+        }
+
+        return keys.Count;
     }
 
     /// <summary>Задаёт ёмкость ближайшему участку: ремонт, реверс, ограничение.</summary>
@@ -920,13 +965,18 @@ public partial class MainWindow : Window
         }
 
         var capacity = Math.Max(1, (int)Math.Round(Parse(CapacityBox.Text, 300)));
-        if (_capacityOverrides.TryGetValue(best, out var existing) && existing == capacity)
+        var ids = PhysicalEdges(best);
+        var unset = ids.All(id => _capacityOverrides.TryGetValue(id, out var value) && value == capacity);
+        foreach (var id in ids)
         {
-            _capacityOverrides.Remove(best);
-        }
-        else
-        {
-            _capacityOverrides[best] = capacity;
+            if (unset)
+            {
+                _capacityOverrides.Remove(id);
+            }
+            else
+            {
+                _capacityOverrides[id] = capacity;
+            }
         }
 
         DrawCapacityOverrides();
@@ -935,7 +985,7 @@ public partial class MainWindow : Window
             ComputeRoute();
         }
 
-        Status($"Переопределений ёмкости: {_capacityOverrides.Count}");
+        Status($"Переопределений ёмкости: {PhysicalCount(_capacityOverrides.Keys)}");
     }
 
     private int FindNearestEdge(GeoPoint geo)
@@ -989,17 +1039,31 @@ public partial class MainWindow : Window
         }
 
         var lines = new List<GeoPoint[]>();
-        foreach (var index in _capacityOverrides.Keys)
+        var labels = new List<string>();
+        foreach (var (index, capacity) in _capacityOverrides)
         {
-            var geometry = _graph.Geometry(_graph.Edge(new EdgeId(index)));
-            if (geometry.Length >= 2)
+            var twin = _graph.ReverseEdge(new EdgeId(index));
+            if (twin is { } other && index > other.Value)
             {
-                lines.Add(geometry.ToArray());
+                continue;
             }
+
+            var geometry = _graph.Geometry(_graph.Edge(new EdgeId(index)));
+            if (geometry.Length < 2)
+            {
+                continue;
+            }
+
+            var points = geometry.ToArray();
+            lines.Add(points);
+            labels.Add(GeoJsonBuilder.PointFeature(
+                points[points.Length / 2],
+                $"{{\"label\":\"{capacity} авт/ч\"}}"));
         }
 
         _controller.SetGeoJson("wr-capacity", GeoJsonBuilder.LineCollection(lines));
-        CapacityText.Text = $"Переопределений ёмкости: {_capacityOverrides.Count}";
+        _controller.SetGeoJson("wr-capacity-labels", GeoJsonBuilder.Collection(labels));
+        CapacityText.Text = $"Переопределений ёмкости: {PhysicalCount(_capacityOverrides.Keys)}";
     }
 
     private void DrawBlocked()
@@ -1020,7 +1084,7 @@ public partial class MainWindow : Window
         }
 
         _controller.SetGeoJson("wr-blocked", GeoJsonBuilder.LineCollection(lines));
-        BlockedText.Text = $"Перекрытий: {_blocked.Count}";
+        BlockedText.Text = $"Перекрытий: {PhysicalCount(_blocked)}";
     }
 
     private void DrawMarkers()

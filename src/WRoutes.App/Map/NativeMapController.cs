@@ -159,17 +159,18 @@ public sealed class NativeMapController : IAsyncDisposable
 
     private static readonly string[] OverlaySources =
     {
-        "wr-route", "wr-blocked", "wr-capacity", "wr-flow", "wr-bottleneck", "wr-markers",
+        "wr-route", "wr-blocked", "wr-capacity", "wr-capacity-labels", "wr-flow", "wr-bottleneck", "wr-markers",
     };
 
     private static readonly string[] OverlayLayers =
     {
         """{"id":"wr-blocked-line","type":"line","source":"wr-blocked","layout":{"line-cap":"round","line-join":"round"},"paint":{"line-color":"#DC3C3C","line-width":4}}""",
-        """{"id":"wr-capacity-line","type":"line","source":"wr-capacity","layout":{"line-cap":"round","line-join":"round"},"paint":{"line-color":"#C878FF","line-width":3.5}}""",
         """{"id":"wr-flow-line","type":"line","source":"wr-flow","layout":{"line-cap":"round","line-join":"round"},"paint":{"line-color":"#5AD7C8","line-opacity":0.8,"line-width":["interpolate",["linear"],["get","w"],0,1.5,1,6.5]}}""",
         """{"id":"wr-bottleneck-line","type":"line","source":"wr-bottleneck","layout":{"line-cap":"round","line-join":"round"},"paint":{"line-color":"#F0B428","line-width":8}}""",
         """{"id":"wr-route-casing","type":"line","source":"wr-route","layout":{"line-cap":"round","line-join":"round"},"paint":{"line-color":"#FFFFFF","line-width":7}}""",
         """{"id":"wr-route-line","type":"line","source":"wr-route","layout":{"line-cap":"round","line-join":"round"},"paint":{"line-color":"#3C96FF","line-width":4.5}}""",
+        """{"id":"wr-capacity-line","type":"line","source":"wr-capacity","layout":{"line-cap":"butt","line-join":"round"},"paint":{"line-color":"#C878FF","line-width":6,"line-dasharray":[2,1.2]}}""",
+        """{"id":"wr-capacity-label","type":"symbol","source":"wr-capacity-labels","layout":{"text-field":["get","label"],"text-font":["NotoSansRegular"],"text-size":13,"text-offset":[0,-1.1],"text-anchor":"bottom","text-allow-overlap":true,"text-ignore-placement":true},"paint":{"text-color":"#E6D4FF","text-halo-color":"#1A1020","text-halo-width":1.8}}""",
         """{"id":"wr-marker-a","type":"circle","source":"wr-markers","filter":["==",["get","kind"],"a"],"paint":{"circle-radius":8,"circle-color":"#46C85A","circle-stroke-color":"#000000","circle-stroke-width":1.5}}""",
         """{"id":"wr-marker-b","type":"circle","source":"wr-markers","filter":["==",["get","kind"],"b"],"paint":{"circle-radius":8,"circle-color":"#F0B428","circle-stroke-color":"#000000","circle-stroke-width":1.5}}""",
     };
