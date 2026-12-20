@@ -172,7 +172,11 @@
                             </Grid>
                             <TextBlock Text="Интервал в колонне, с"/>
                             <TextBox x:Name="HeadwayBox" Text="2"/>
-                            <TextBlock Text="Загруженность дорог"/>
+                            <Grid Margin="0,2,0,0">
+                                <TextBlock Text="Загруженность дорог"/>
+                                <TextBlock x:Name="LoadValueText" Text="0% · свободно" HorizontalAlignment="Right"
+                                           Foreground="#7C8794"/>
+                            </Grid>
                             <Slider x:Name="LoadSlider" Minimum="0" Maximum="1" Value="0" TickFrequency="0.1"
                                     Margin="0,2,0,4"/>
                         </StackPanel>

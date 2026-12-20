@@ -83,6 +83,8 @@ public partial class MainWindow : Window
         }
 
         LoadSlider.ValueChanged += (_, _) => RecomputeIfReady();
+        LoadSlider.ValueChanged += (_, _) => UpdateLoadValueText();
+        UpdateLoadValueText();
 
         NativeMap.Loaded += (_, _) =>
         {
@@ -1437,6 +1439,21 @@ public partial class MainWindow : Window
 
     private CostModel BuildCostModel() =>
         _config.ToCostModel(Parse(SpeedBox.Text, 60));
+
+    /// <summary>Числовое обозначение загруженности: процент и словесная оценка.</summary>
+    private void UpdateLoadValueText()
+    {
+        var percent = (int)Math.Round(LoadSlider.Value * 100);
+        var word = percent switch
+        {
+            0 => "свободно",
+            <= 33 => "низкая",
+            <= 66 => "средняя",
+            < 100 => "высокая",
+            _ => "максимальная",
+        };
+        LoadValueText.Text = $"{percent}% · {word}";
+    }
 
     private SimulationConfig LoadStartupConfig()
     {
