@@ -31,8 +31,8 @@
   </ItemGroup>
 
   <Target Name="CheckMapLibreNative" BeforeTargets="Build">
-    <Error Condition="!Exists('$(MaplibreNativeCInstallDir)\bin\maplibre-native-c.dll')"
-           Text="Не найден maplibre-native-c.dll в $(MaplibreNativeCInstallDir)\bin. Запустите: python tools\fetch_native.py" />
+    <Error Condition="!Exists('$(MaplibreNativeCInstallDir)\bin\maplibre-native-c.dll') Or !Exists('$(MaplibreNativeCInstallDir)\bin\dxcompiler.dll')"
+           Text="Не найдены maplibre-native-c.dll и/или dxcompiler.dll в $(MaplibreNativeCInstallDir)\bin. Запустите: python tools\fetch_native.py" />
   </Target>
   <Target Name="WarnOfflineMap" BeforeTargets="Build">
     <Warning Condition="!Exists('$(MSBuildThisFileDirectory)..\..\assets\map\style.template.json')"

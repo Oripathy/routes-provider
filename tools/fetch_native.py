@@ -4,12 +4,14 @@
 Версия зафиксирована; при отсутствии файла папка .tools создаётся скриптом.
 """
 import argparse
+import hashlib
 import os
 import shutil
 import tarfile
 import urllib.request
 
 TAG = "v0.202612.5"
+EXPECTED_SHA256 = "d075e369e0366df5195e7380279f38652596d4889d9ace82b199370c58934c8b"
 URL = (
     "https://github.com/maplibre/maplibre-native-ffi/releases/download/"
     f"{TAG}/maplibre-native-c-windows-x64.tar.gz"
@@ -37,8 +39,19 @@ def main():
     request = urllib.request.Request(url, headers={"User-Agent": "WRoutes/0.1 (native fetch)"})
     with urllib.request.urlopen(request, timeout=300) as response, open(archive, "wb") as file:
         shutil.copyfileobj(response, file)
+    if args.tag == TAG:
+        digest = hashlib.sha256()
+        with open(archive, "rb") as file:
+            for chunk in iter(lambda: file.read(1 << 20), b""):
+                digest.update(chunk)
+        if digest.hexdigest().lower() != EXPECTED_SHA256:
+            os.remove(archive)
+            raise SystemExit("контрольная сумма архива не совпала — загрузка отменена")
     with tarfile.open(archive, "r:gz") as tar:
-        tar.extractall(out)
+        try:
+            tar.extractall(out, filter="data")
+        except TypeError:
+            tar.extractall(out)
     print("готово:", dll, flush=True)
 
 

@@ -40,6 +40,7 @@ public partial class MainWindow : Window
     private Route? _lastRoute;
     private IReadOnlyList<Route> _lastAlternatives = Array.Empty<Route>();
     private FlowSolution? _lastFlow;
+    private Bottleneck? _lastBottleneck;
     private string? _graphFile;
     private bool _closing;
     private bool _closed;
@@ -803,6 +804,8 @@ public partial class MainWindow : Window
             DrawRoute(route);
         }
 
+        DrawBottleneck(_lastBottleneck);
+
         if (_themeSwitching)
         {
             _themeSwitching = false;
@@ -889,6 +892,9 @@ public partial class MainWindow : Window
         _lastRoute = route;
         DrawRoute(route);
         ShowRoute(route);
+        var scenario = BuildScenario();
+        var cost = new CostModel { VehicleSpeed = Kph.Create(Parse(SpeedBox.Text, 60)) };
+        ShowConvoy(scenario, cost, route);
     }
 
     private void BuildEdgeBoxes()
@@ -1228,6 +1234,7 @@ public partial class MainWindow : Window
 
     private void DrawBottleneck(Bottleneck? bottleneck)
     {
+        _lastBottleneck = bottleneck;
         if (_graph is null || bottleneck is not { } b)
         {
             _controller.SetGeoJson("wr-bottleneck", GeoJsonBuilder.Empty);
@@ -1490,6 +1497,7 @@ public partial class MainWindow : Window
     {
         _lastRoute = null;
         _lastFlow = null;
+        _lastBottleneck = null;
         _lastAlternatives = Array.Empty<Route>();
         RouteTimeText.Text = "—";
         RouteDistanceText.Text = "задайте точки А и Б";
