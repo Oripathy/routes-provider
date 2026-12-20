@@ -1258,22 +1258,21 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (_graph.EdgeCount > 200_000)
-        {
-            _lastAlternatives = Array.Empty<Route>();
-            AlternativesList.ItemsSource = new List<string>
-            {
-                "На графах такого размера альтернативы не считаются (слишком долго).",
-            };
-            return;
-        }
-
-        var routes = PathFinder.Alternatives(_graph, scenario, cost, _from.Value, _to.Value, 3);
+        // На больших графах точный Yen требует поиска на каждое ребро маршрута;
+        // используем штрафной поиск — три Дейкстры вместо десятков.
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var fast = _graph.EdgeCount > 200_000;
+        var routes = fast
+            ? PathFinder.AlternativesByPenalty(_graph, scenario, cost, _from.Value, _to.Value, 3)
+            : PathFinder.Alternatives(_graph, scenario, cost, _from.Value, _to.Value, 3);
+        Diag($"альтернативы ({(fast ? "штрафной" : "Yen")}): {routes.Count} за {watch.ElapsedMilliseconds} мс");
         _lastAlternatives = routes;
-        AlternativesList.ItemsSource = routes
-            .Select((item, index) =>
-                $"{index + 1}. {item.Distance.Kilometers:0.00} км · {item.Time.Minutes:0} мин · {item.EdgeCount} уч.")
-            .ToList();
+        AlternativesList.ItemsSource = routes.Count > 0
+            ? routes
+                .Select((item, index) =>
+                    $"{index + 1}. {item.Distance.Kilometers:0.00} км · {item.Time.Minutes:0} мин · {item.EdgeCount} уч.")
+                .ToList()
+            : new List<string> { "Других маршрутов не найдено." };
     }
 
     private Scenario BuildScenario()

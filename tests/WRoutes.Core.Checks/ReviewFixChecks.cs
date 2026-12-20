@@ -68,6 +68,22 @@ public static class ReviewFixChecks
         }
     }
 
+    public static void PenaltyAlternativesAreDistinctAndRealTime()
+    {
+        var graph = BuildYenGraph();
+        var scenario = new Scenario(new Vehicle(Meters.Create(3), Meters.Create(2.5), 10, Kph.Create(60)));
+        var cost = new CostModel { VehicleSpeed = Kph.Create(60) };
+        var routes = PathFinder.AlternativesByPenalty(graph, scenario, cost, new NodeId(0), new NodeId(3), 3);
+
+        Check.Equal(2, routes.Count);
+        Check.Equal(4, routes[1].Edges.Count);
+        foreach (var route in routes)
+        {
+            var expected = RouteTime(graph, scenario, cost, route);
+            Check.Equal(true, Math.Abs(route.Time.Value - expected) < 1e-6);
+        }
+    }
+
     public static void RejectsNonFiniteWeight()
     {
         var nan = Check.Throws<CoreException>(() =>

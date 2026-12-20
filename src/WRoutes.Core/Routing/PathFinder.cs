@@ -138,6 +138,70 @@ public static class PathFinder
         return results;
     }
 
+    /// <summary>
+    /// Быстрые альтернативы для больших графов: после каждого найденного маршрута его
+    /// рёбра штрафуются, и Дейкстра ищет следующий. Нужно K поисков вместо O(K·N) у Yen.
+    /// Время маршрутов пересчитывается по реальным весам, без штрафа.
+    /// </summary>
+    public static IReadOnlyList<Route> AlternativesByPenalty(
+        RoadGraph graph,
+        Scenario scenario,
+        CostModel cost,
+        NodeId from,
+        NodeId to,
+        int count,
+        double penaltyFactor = 3.0)
+    {
+        if (count <= 0 || penaltyFactor <= 1.0)
+        {
+            return Array.Empty<Route>();
+        }
+
+        var context = Context.Build(graph, scenario, cost);
+        var results = new List<Route>();
+        var penalized = new HashSet<EdgeId>();
+        var factor = penaltyFactor;
+        var attempts = 0;
+        const int MaxAttempts = 6;
+
+        while (results.Count < count && attempts < MaxAttempts)
+        {
+            attempts++;
+            var found = Search(
+                context,
+                from,
+                to,
+                banned: null,
+                startEdge: null,
+                startCost: 0,
+                heuristic: false,
+                penalized,
+                factor);
+            if (found is null)
+            {
+                break;
+            }
+
+            if (results.Any(route => SameEdges(route.Edges, found.Edges)))
+            {
+                // Штраф оказался мал — усиливаем его и пробуем снова.
+                factor *= 10;
+                continue;
+            }
+
+            var realTime = PrefixCost(context, found.Edges, found.Edges.Count);
+            results.Add(new Route(found.Edges, Seconds.Create(realTime), found.Distance));
+            foreach (var edge in found.Edges)
+            {
+                penalized.Add(edge);
+            }
+
+            factor = penaltyFactor;
+        }
+
+        return results;
+    }
+
     /// <summary>Ближайший узел к точке: для привязки клика по карте.</summary>
     public static NodeId NearestNode(RoadGraph graph, GeoPoint point)
     {
@@ -164,7 +228,9 @@ public static class PathFinder
         HashSet<EdgeId>? banned,
         EdgeId? startEdge,
         double startCost,
-        bool heuristic)
+        bool heuristic,
+        HashSet<EdgeId>? penalized = null,
+        double penaltyFactor = 1.0)
     {
         var graph = context.Graph;
 
@@ -204,6 +270,11 @@ public static class PathFinder
                 }
 
                 var time = context.Cost.EdgeTime(edge, context.Scenario.Load).Value;
+                if (penalized?.Contains(id) == true)
+                {
+                    time *= penaltyFactor;
+                }
+
                 distance[index] = time;
                 queue.Enqueue(index, time + context.Heuristic(index, target, heuristic));
             }
@@ -244,7 +315,13 @@ public static class PathFinder
                 }
 
                 var turn = context.Cost.TurnTime(context.Approach(current), context.Departure(nextIndex)).Value;
-                var candidate = distance[current] + turn + context.Cost.EdgeTime(next, context.Scenario.Load).Value;
+                var nextTime = context.Cost.EdgeTime(next, context.Scenario.Load).Value;
+                if (penalized?.Contains(nextId) == true)
+                {
+                    nextTime *= penaltyFactor;
+                }
+
+                var candidate = distance[current] + turn + nextTime;
 
                 if (candidate + Epsilon < distance[nextIndex])
                 {

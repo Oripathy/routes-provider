@@ -32,6 +32,7 @@ var checks = new (string Name, Action Body)[]
     ("Граф: у односторонней дороги обратного ребра нет", ReverseEdgeChecks.OneWayHasNoReverse),
     ("Светофор: на перекрёстке считается один раз", ReviewFixChecks.CountsJunctionSignalOnce),
     ("Альтернативы: время совпадает со стоимостью маршрута", ReviewFixChecks.AlternativeTimeMatchesCost),
+    ("Альтернативы на большом графе: штрафной поиск", ReviewFixChecks.PenaltyAlternativesAreDistinctAndRealTime),
     ("Машина: нечисловая масса отклоняется", ReviewFixChecks.RejectsNonFiniteWeight),
     ("Сценарий: проверка идентификаторов графа", ReviewFixChecks.ValidatesScenarioAgainstGraph),
     ("Экспорт потока: эффективная ёмкость", ReviewFixChecks.FlowCsvUsesCapacityOverride),
