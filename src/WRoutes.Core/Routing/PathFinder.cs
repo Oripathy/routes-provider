@@ -70,10 +70,11 @@ public static class PathFinder
                 EdgeId? startEdge = split > 0 ? previous.Edges[split - 1] : null;
                 var spurFrom = startEdge is { } state ? graph.Edge(state).To : from;
                 var prefixCount = Math.Max(0, split - 1);
-                var prefixCost = PrefixCost(context, previous.Edges, prefixCount);
                 var prefixDistance = PrefixDistance(graph, previous.Edges, prefixCount);
 
-                var startCost = prefixCost;
+                // Стоимость пройденной части: рёбра 0..split-2 с поворотами между ними,
+                // затем ребро split-1 и поворот с предыдущего ребра на него.
+                var startCost = PrefixCost(context, previous.Edges, prefixCount);
                 if (startEdge is { } edgeId)
                 {
                     var edge = graph.Edge(edgeId);
@@ -81,7 +82,9 @@ public static class PathFinder
                     if (split > 1)
                     {
                         startCost += context.Cost
-                            .TurnTime(context.Approach(edgeId.Value), context.Departure(edgeId.Value))
+                            .TurnTime(
+                                context.Approach(previous.Edges[split - 2].Value),
+                                context.Departure(edgeId.Value))
                             .Value;
                     }
                 }
@@ -108,7 +111,7 @@ public static class PathFinder
 
                 combined.AddRange(spur.Edges);
 
-                if (TryAddCandidate(results, candidates, combined, spur.Time.Value + prefixCost, spur.Distance.Value + prefixDistance))
+                if (TryAddCandidate(results, candidates, combined, spur.Time.Value, spur.Distance.Value + prefixDistance))
                 {
                     found = true;
                 }
@@ -419,4 +422,3 @@ public static class PathFinder
         }
     }
 }
-

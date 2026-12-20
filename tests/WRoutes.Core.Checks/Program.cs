@@ -30,6 +30,11 @@ var checks = new (string Name, Action Body)[]
     ("GeoJSON: формат не зависит от культуры", GeoJsonChecks.FormattingIsCultureIndependent),
     ("Граф: обратное ребро двусторонней дороги", ReverseEdgeChecks.FindsReverseEdge),
     ("Граф: у односторонней дороги обратного ребра нет", ReverseEdgeChecks.OneWayHasNoReverse),
+    ("Светофор: на перекрёстке считается один раз", ReviewFixChecks.CountsJunctionSignalOnce),
+    ("Альтернативы: время совпадает со стоимостью маршрута", ReviewFixChecks.AlternativeTimeMatchesCost),
+    ("Машина: нечисловая масса отклоняется", ReviewFixChecks.RejectsNonFiniteWeight),
+    ("Сценарий: проверка идентификаторов графа", ReviewFixChecks.ValidatesScenarioAgainstGraph),
+    ("Экспорт потока: эффективная ёмкость", ReviewFixChecks.FlowCsvUsesCapacityOverride),
 
     ("Время ребра: скорость, светофоры, загрузка", CostChecks.ComputesEdgeTime),
     ("Время ребра: загруженность замедляет", CostChecks.SlowsDownUnderLoad),

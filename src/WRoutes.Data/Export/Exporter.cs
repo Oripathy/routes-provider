@@ -68,7 +68,7 @@ public static class Exporter
     }
 
     /// <summary>Таблица загруженности участков потоком.</summary>
-    public static string FlowToCsv(RoadGraph graph, FlowSolution solution)
+    public static string FlowToCsv(RoadGraph graph, FlowSolution solution, Scenario? scenario = null)
     {
         var builder = new StringBuilder();
         builder.AppendLine("edge,from_node,to_node,length_m,capacity_vph,flow_vph");
@@ -76,11 +76,14 @@ public static class Exporter
         foreach (var (id, flow) in solution.PerEdge.OrderByDescending(pair => pair.Value.Value))
         {
             var edge = graph.Edge(id);
+            var capacity = scenario is not null && scenario.CapacityOverrides.TryGetValue(id, out var overridden)
+                ? overridden
+                : edge.Capacity;
             builder.Append(id.Value).Append(',')
                 .Append(edge.From.Value).Append(',')
                 .Append(edge.To.Value).Append(',')
                 .Append(edge.Length.Value.ToString("0.#", Culture)).Append(',')
-                .Append(edge.Capacity.Value).Append(',')
+                .Append(capacity.Value).Append(',')
                 .Append(flow.Value)
                 .AppendLine();
         }

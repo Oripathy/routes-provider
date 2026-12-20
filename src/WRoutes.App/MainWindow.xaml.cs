@@ -521,6 +521,45 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (_graph is null)
+        {
+            if (state.GraphFile is not null && File.Exists(state.GraphFile))
+            {
+                LoadGraphFile(state.GraphFile);
+            }
+
+            if (_graph is null)
+            {
+                MessageBox.Show("Сначала загрузите граф.", "Не удалось загрузить сценарий", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+        }
+
+        if (state.Validate(_graph.NodeCount, _graph.EdgeCount) is { } invalid)
+        {
+            MessageBox.Show(invalid, "Сценарий не подходит к графу", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        var mismatch = state.GraphFile is not null
+                       && _graphFile is not null
+                       && !string.Equals(Path.GetFileName(state.GraphFile), Path.GetFileName(_graphFile), StringComparison.OrdinalIgnoreCase);
+        if (mismatch
+            && MessageBox.Show(
+                $"Сценарий собран для «{state.GraphFile}», а загружен «{_graphFile}». Номера участков могут не совпадать. Продолжить?",
+                "Сценарий от другого графа",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning) != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        // Сначала убираем старые точки и результаты, чтобы изменение параметров
+        // не запустило расчёт для прежнего сценария.
+        _from = null;
+        _to = null;
+        DrawMarkers();
+        ResetResults();
         ApplyVehicle(state.Vehicle);
         LoadSlider.Value = state.Load;
 
@@ -549,20 +588,15 @@ public partial class MainWindow : Window
         DrawBlocked();
         DrawCapacityOverrides();
         DrawMarkers();
-        _controller.SetGeoJson("wr-route", GeoJsonBuilder.Empty);
 
         if (_from is not null && _to is not null)
         {
             ComputeRoute();
         }
-
-        var mismatch = state.GraphFile is not null
-                       && _graphFile is not null
-                       && !string.Equals(Path.GetFileName(state.GraphFile), Path.GetFileName(_graphFile), StringComparison.OrdinalIgnoreCase);
-
-        Status(mismatch
-            ? $"Сценарий загружен, но собран для «{state.GraphFile}» — номера участков могут не совпадать."
-            : $"Сценарий загружен: {dialog.FileName}");
+        else
+        {
+            Status($"Сценарий загружен: {dialog.FileName}");
+        }
     }
 
     private void ApplyVehicle(Vehicle vehicle)
@@ -632,7 +666,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        File.WriteAllText(dialog.FileName, Exporter.FlowToCsv(_graph, _lastFlow));
+        File.WriteAllText(dialog.FileName, Exporter.FlowToCsv(_graph, _lastFlow, BuildScenario()));
         Status($"Потоки сохранены: {dialog.FileName}");
     }
 
@@ -654,19 +688,13 @@ public partial class MainWindow : Window
         _capacityOverrides.Clear();
         _from = null;
         _to = null;
-        _controller.SetGeoJson("wr-route", GeoJsonBuilder.Empty);
         _controller.SetGeoJson("wr-markers", GeoJsonBuilder.Empty);
         _controller.SetGeoJson("wr-blocked", GeoJsonBuilder.Empty);
-        _controller.SetGeoJson("wr-bottleneck", GeoJsonBuilder.Empty);
-        _controller.SetGeoJson("wr-flow", GeoJsonBuilder.Empty);
         _controller.SetGeoJson("wr-capacity", GeoJsonBuilder.Empty);
         _controller.SetGeoJson("wr-capacity-labels", GeoJsonBuilder.Empty);
         CapacityText.Text = "Переопределений ёмкости: 0";
-        ConvoyText.Text = string.Empty;
-        FlowText.Text = string.Empty;
-        FlowList.ItemsSource = null;
-        _lastAlternatives = Array.Empty<Route>();
-        _lastFlow = null;
+        BlockedText.Text = "Перекрытий: 0";
+        ResetResults();
 
         BuildEdgeBoxes();
         FitToGraph();
@@ -732,8 +760,9 @@ public partial class MainWindow : Window
         }
 
         var node = PathFinder.NearestNode(_graph, geo);
+        var placingFirst = ModeA.IsChecked == true;
         var placeTarget = ModeB.IsChecked == true;
-        if (ModeA.IsChecked == true)
+        if (placingFirst)
         {
             _from = node;
             // Следующий клик логично ставит точку Б — не заставляем переключать режим вручную.
@@ -745,9 +774,10 @@ public partial class MainWindow : Window
         }
 
         DrawMarkers();
-        Status($"Точка {(ModeA.IsChecked == true ? "А" : "Б")}: узел {node.Value}. " +
+        Status($"Точка {(placingFirst ? "А" : "Б")}: узел {node.Value}. " +
                (_from is not null && _to is not null ? "Маршрут считается автоматически." : "Выберите вторую точку."));
 
+        ClearFlowResult();
         RecomputeIfReady();
 
         if (placeTarget && _lastRoute is { } route)
@@ -808,6 +838,11 @@ public partial class MainWindow : Window
     /// <summary>Пересчитывает маршрут, когда заданы обе точки: отдельная кнопка не нужна.</summary>
     private void RecomputeIfReady()
     {
+        if (_graph is not null)
+        {
+            ClearFlowResult();
+        }
+
         if (_graph is not null && _from is not null && _to is not null)
         {
             ComputeRoute();
@@ -851,6 +886,7 @@ public partial class MainWindow : Window
         }
 
         var route = _lastAlternatives[index];
+        _lastRoute = route;
         DrawRoute(route);
         ShowRoute(route);
     }
@@ -922,6 +958,7 @@ public partial class MainWindow : Window
         }
 
         DrawBlocked();
+        ClearFlowResult();
         if (_from is not null && _to is not null)
         {
             ComputeRoute();
@@ -980,6 +1017,7 @@ public partial class MainWindow : Window
         }
 
         DrawCapacityOverrides();
+        ClearFlowResult();
         if (_from is not null && _to is not null)
         {
             ComputeRoute();
@@ -1390,7 +1428,12 @@ public partial class MainWindow : Window
         _capacityOverrides.Clear();
         DrawBlocked();
         DrawCapacityOverrides();
-        _controller.SetGeoJson("wr-route", GeoJsonBuilder.Empty);
+        ResetResults();
+        if (_from is not null && _to is not null)
+        {
+            ComputeRoute();
+        }
+
         Status("Перекрытия и ёмкости сброшены.");
     }
 
@@ -1438,8 +1481,36 @@ public partial class MainWindow : Window
 
     private static double Parse(string text, double fallback) =>
         double.TryParse(text.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+        && double.IsFinite(value)
             ? value
             : fallback;
+
+    /// <summary>Сбрасывает зависимые от сценария результаты: маршрут, варианты, поток.</summary>
+    private void ResetResults()
+    {
+        _lastRoute = null;
+        _lastFlow = null;
+        _lastAlternatives = Array.Empty<Route>();
+        RouteTimeText.Text = "—";
+        RouteDistanceText.Text = "задайте точки А и Б";
+        RouteSegmentsText.Text = string.Empty;
+        ConvoyText.Text = string.Empty;
+        FlowText.Text = string.Empty;
+        FlowList.ItemsSource = null;
+        AlternativesList.ItemsSource = null;
+        _controller.SetGeoJson("wr-route", GeoJsonBuilder.Empty);
+        _controller.SetGeoJson("wr-bottleneck", GeoJsonBuilder.Empty);
+        _controller.SetGeoJson("wr-flow", GeoJsonBuilder.Empty);
+    }
+
+    /// <summary>После изменения точек или сценария поток устаревает и убирается с карты.</summary>
+    private void ClearFlowResult()
+    {
+        _lastFlow = null;
+        FlowText.Text = string.Empty;
+        FlowList.ItemsSource = null;
+        _controller.SetGeoJson("wr-flow", GeoJsonBuilder.Empty);
+    }
 
     /// <summary>Обновляет шапку и подсказку пустого состояния.</summary>
     private void UpdateGraphChrome()

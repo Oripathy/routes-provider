@@ -31,6 +31,9 @@ public sealed unsafe partial class NativeMapView : HwndHost
     private int dragButtonUp;
     // Where the left button went down, to tell a click from a drag.
     private ScreenPoint downPoint;
+    // Where and when the last click happened, to swallow the second half of a double click.
+    private ScreenPoint lastClickPoint;
+    private long lastClickTicks;
 
     // The modes that held keys select, as the recognizer last got them.
     private GestureMode keyModes;
@@ -113,7 +116,22 @@ public sealed unsafe partial class NativeMapView : HwndHost
                     && Math.Abs(upPoint.X - downPoint.X) <= 4
                     && Math.Abs(upPoint.Y - downPoint.Y) <= 4)
                 {
-                    Controller?.OnClick(upPoint);
+                    var now = Environment.TickCount64;
+                    var isDouble = lastClickTicks != 0
+                        && now - lastClickTicks <= GetDoubleClickTime()
+                        && Math.Abs(upPoint.X - lastClickPoint.X) <= 4
+                        && Math.Abs(upPoint.Y - lastClickPoint.Y) <= 4;
+                    if (isDouble)
+                    {
+                        // Второй клик двойного щелчка (зум) не должен ставить точку.
+                        lastClickTicks = 0;
+                    }
+                    else
+                    {
+                        lastClickTicks = now;
+                        lastClickPoint = upPoint;
+                        Controller?.OnClick(upPoint);
+                    }
                 }
                 break;
             // Another window took the mouse during a drag.
@@ -397,6 +415,9 @@ public sealed unsafe partial class NativeMapView : HwndHost
 
     [LibraryImport("user32.dll")]
     private static partial short GetKeyState(int key);
+
+    [LibraryImport("user32.dll")]
+    private static partial uint GetDoubleClickTime();
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

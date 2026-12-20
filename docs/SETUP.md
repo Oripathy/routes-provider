@@ -203,9 +203,29 @@ dotnet run --project tests\WRoutes.Core.Checks
 - дальше `dotnet build --no-restore` работает офлайн;
 - `dotnet restore -r win-x64` (или `--arch x64`) в этой сети не пройдёт: runtime-паки недоступны.
 
-Сейчас в решении **нет ни одного внешнего пакета**: PBF читается собственным минимальным
-декодером (protobuf wire-формат и zlib из стандартной библиотеки). Mapsui и BruTile появятся
-на итерации 3.
+Сейчас в решении **нет NuGet-пакетов**: PBF читается собственным минимальным декодером
+(protobuf wire-формат и zlib из стандартной библиотеки), а карта работает через вендоренный
+проект `vendor/Maplibre.NativeFfi` и нативные библиотеки MapLibre Native.
+
+## Сборка из чистого клона
+
+В репозиторий не входят крупные данные и бинарники (они в `.gitignore`), поэтому после клона:
+
+```powershell
+python tools\fetch_native.py            # maplibre-native-c.dll и dxcompiler.dll в .tools\maplibre-native-c
+python tools\fetch_vector_map.py --bbox "92.55,55.88,93.15,56.18" --zoom 0-14 --out assets\map
+python tools\fetch_vector_map.py --bbox "74,50,120,79" --zoom 0-8 --out assets\map
+python tools\fetch_vector_map.py --bbox "37.15,55.50,38.05,56.00" --zoom 0-14 --out assets\map
+# графы регионов: WRoutes.Import.exe --pbf region.osm.pbf --out data\region.graph.bin
+dotnet restore WRoutes.sln
+publish.cmd
+```
+
+Нужны: .NET 10 SDK (сборка), Python 3 (скрипты загрузки), интернет при первой загрузке.
+Сборка проверяет наличие `maplibre-native-c.dll` (ошибка с подсказкой) и предупреждает об
+отсутствии `assets\map`. Runtime packs .NET 10 для self-contained publish качаются из nuget.org;
+если сеть недоступна, их можно положить локальным источником (как `.tools\local-feed` в этой среде).
+Версия нативной библиотеки зафиксирована в `tools\fetch_native.py` (`v0.202612.5`).
 
 ## Карта: MapLibre Native и офлайн-тайлы
 
@@ -280,7 +300,7 @@ publish.cmd folder     :: dist\WRoutes-folder — то же без single-file (
 `fastest`, `none`, `smallest`. Замер: `smallest` даёт 99 МБ, но импорт занимает 9 минут
 вместо 40 секунд — для рабочего цикла не окупается.
 
-Ограничение: старые файлы графа (версии 3–4) не читаются — граф нужно пересобрать.
+Ограничение: старые файлы графа (версии ниже 5) не читаются — граф нужно пересобрать.
 
 ## Git
 

@@ -68,9 +68,13 @@ public static class GraphBuilder
 
                 var from = NodeFor(builder, nodeMap, extract, refs[segmentStart]);
                 var to = NodeFor(builder, nodeMap, extract, refs[i]);
-                var signals = CountSignals(extract, refs, segmentStart, i);
+                // Светофор на перекрёстке считается один раз — при подъезде к нему.
+                // Для прямого ребра это конечный узел (начальный уже учтён предыдущим
+                // ребром), для обратного — наоборот, начальный узел сегмента.
+                var forwardSignals = CountSignals(extract, refs, segmentStart + 1, i);
+                var backwardSignals = CountSignals(extract, refs, segmentStart, i - 1);
 
-                Emit(builder, from, to, length, attributes, capacity, signals, segment);
+                Emit(builder, from, to, length, attributes, capacity, forwardSignals, backwardSignals, segment);
                 totalLengthMeters += length.Value;
                 used = true;
             }
@@ -99,7 +103,8 @@ public static class GraphBuilder
         Meters length,
         WayAttributes attributes,
         VehiclesPerHour capacity,
-        byte signals,
+        byte forwardSignals,
+        byte backwardSignals,
         List<GeoPoint> segment)
     {
         var forward = segment.ToArray();
@@ -112,7 +117,7 @@ public static class GraphBuilder
                 length,
                 attributes.Speed,
                 attributes.Lanes,
-                signals,
+                forwardSignals,
                 capacity,
                 attributes.MaxHeight,
                 attributes.MaxWeight,
@@ -131,7 +136,7 @@ public static class GraphBuilder
                 length,
                 attributes.Speed,
                 attributes.Lanes,
-                signals,
+                backwardSignals,
                 capacity,
                 attributes.MaxHeight,
                 attributes.MaxWeight,

@@ -18,6 +18,11 @@ public sealed class Vehicle
             throw new CoreException(ErrorCode.InvalidScenario, "габариты машины должны быть больше нуля");
         }
 
+        if (!double.IsFinite(weightTonnes))
+        {
+            throw new CoreException(ErrorCode.NotFinite, "масса машины должна быть конечным числом");
+        }
+
         if (weightTonnes <= 0)
         {
             throw new CoreException(ErrorCode.InvalidScenario, "масса машины должна быть больше нуля");

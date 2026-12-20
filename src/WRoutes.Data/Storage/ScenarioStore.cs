@@ -36,6 +36,46 @@ public sealed record ScenarioState(
 
         return scenario;
     }
+
+    /// <summary>
+    /// Проверяет, что сценарий применим к графу с указанными размерами: все узлы и рёбра
+    /// существуют, ёмкости неотрицательны. Возвращает текст ошибки или null.
+    /// </summary>
+    public string? Validate(int nodeCount, int edgeCount)
+    {
+        if (From is { } from && (from.Value < 0 || from.Value >= nodeCount))
+        {
+            return $"точка А (узел {from.Value}) отсутствует в графе (узлов {nodeCount})";
+        }
+
+        if (To is { } to && (to.Value < 0 || to.Value >= nodeCount))
+        {
+            return $"точка Б (узел {to.Value}) отсутствует в графе (узлов {nodeCount})";
+        }
+
+        foreach (var edge in Blocked)
+        {
+            if (edge.Value < 0 || edge.Value >= edgeCount)
+            {
+                return $"перекрытое ребро {edge.Value} отсутствует в графе (рёбер {edgeCount})";
+            }
+        }
+
+        foreach (var (edge, capacity) in Capacity)
+        {
+            if (edge.Value < 0 || edge.Value >= edgeCount)
+            {
+                return $"ребро {edge.Value} с ёмкостью отсутствует в графе (рёбер {edgeCount})";
+            }
+
+            if (capacity < 0)
+            {
+                return $"ёмкость ребра {edge.Value} отрицательная ({capacity})";
+            }
+        }
+
+        return null;
+    }
 }
 
 /// <summary>Сохранение и загрузка сценария в JSON.</summary>

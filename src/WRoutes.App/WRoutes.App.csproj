@@ -30,4 +30,13 @@
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
   </ItemGroup>
 
+  <Target Name="CheckMapLibreNative" BeforeTargets="Build">
+    <Error Condition="!Exists('$(MaplibreNativeCInstallDir)\bin\maplibre-native-c.dll')"
+           Text="Не найден maplibre-native-c.dll в $(MaplibreNativeCInstallDir)\bin. Запустите: python tools\fetch_native.py" />
+  </Target>
+  <Target Name="WarnOfflineMap" BeforeTargets="Build">
+    <Warning Condition="!Exists('$(MSBuildThisFileDirectory)..\..\assets\map\style.template.json')"
+             Text="Нет assets\map — офлайн-карта не попадёт в сборку. Запустите tools\fetch_vector_map.py (см. docs\SETUP.md)." />
+  </Target>
+
 </Project>
