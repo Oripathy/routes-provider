@@ -270,6 +270,7 @@ public partial class MainWindow : Window
         {
             Title = "Файл графа",
             Filter = "Граф (*.bin)|*.bin|Все файлы (*.*)|*.*",
+            InitialDirectory = AppContext.BaseDirectory,
         };
 
         if (dialog.ShowDialog() == true)
@@ -504,6 +505,7 @@ public partial class MainWindow : Window
         {
             Title = "Загрузить сценарий",
             Filter = "Сценарий (*.json)|*.json",
+            InitialDirectory = AppContext.BaseDirectory,
         };
 
         if (dialog.ShowDialog() != true)
