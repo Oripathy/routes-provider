@@ -1,6 +1,6 @@
 using System.IO;
 
-namespace WRoutes.App.MapHost;
+namespace WRoutes.Core.Geo;
 
 /// <summary>
 /// Готовит стиль карты: локальный офлайн-набор (папка map рядом с приложением)
@@ -29,9 +29,15 @@ public static class MapStyleLoader
         }
 
         var directory = FindMapDirectory();
-        if (directory is null)
+        return directory is null ? OnlineFallback : ResolveFrom(directory, dark, overrideStyle);
+    }
+
+    /// <summary>Собирает стиль из указанной папки map (удобно для проверок и тестов).</summary>
+    public static string ResolveFrom(string directory, bool dark, string? overrideStyle)
+    {
+        if (!string.IsNullOrWhiteSpace(overrideStyle))
         {
-            return OnlineFallback;
+            return overrideStyle!;
         }
 
         var templatePath = Path.Combine(directory, dark ? "style.dark.template.json" : "style.template.json");
@@ -44,6 +50,7 @@ public static class MapStyleLoader
         {
             return OnlineFallback;
         }
+
         try
         {
             var baseUri = new Uri(directory + Path.DirectorySeparatorChar).AbsoluteUri.TrimEnd('/');

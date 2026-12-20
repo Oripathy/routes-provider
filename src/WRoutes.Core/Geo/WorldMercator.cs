@@ -1,8 +1,8 @@
 using WRoutes.Core.Units;
 
-namespace WRoutes.App.Services;
+namespace WRoutes.Core.Geo;
 
-/// <summary>Перевод координат WGS84 в мировые метры Меркатора (система координат Mapsui).</summary>
+/// <summary>Перевод координат WGS84 в мировые метры Меркатора (EPSG:3857) и обратно.</summary>
 public static class WorldMercator
 {
     public const double MaxExtent = 20037508.342789244;
