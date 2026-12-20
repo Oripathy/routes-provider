@@ -7,12 +7,15 @@
 
 ## Готовая сборка
 
-**[⬇ Скачать WRoutes-exe.zip напрямую](https://media.githubusercontent.com/media/Oripathy/routes-provider/main/release/WRoutes-exe.zip)**
+**[⬇ Скачать WRoutes-exe.zip напрямую](https://github.com/Oripathy/routes-provider/releases/download/v0.1.0/WRoutes-exe.zip)**
 — ~317 МБ (332 325 628 байт), self-contained win-x64, .NET 10 runtime не требуется.
-Ссылка сразу начинает скачивание файла, без перехода на страницу GitHub.
+Ссылка сразу начинает скачивание файла. Архив прикреплён к
+[GitHub Release v0.1.0](https://github.com/Oripathy/routes-provider/releases/tag/v0.1.0)
+как release asset и не расходует квоту Git LFS.
 
-Если браузер не скачивает по прямой ссылке — [страница файла на GitHub](https://github.com/Oripathy/routes-provider/blob/main/release/WRoutes-exe.zip),
-на ней нужно нажать **Download**. Файл хранится в Git LFS.
+Если браузер не скачивает по прямой ссылке — [страница релиза](https://github.com/Oripathy/routes-provider/releases/tag/v0.1.0),
+на ней нужно нажать на `WRoutes-exe.zip` в разделе Assets. SHA-256 архива:
+`a335be9655958c042013b5cc8e98f4c3cd5c1be078589585df06d5ca6bfeac0e`.
 
 Как запустить:
 
@@ -76,7 +79,7 @@ run-tests.cmd          # консольный раннер проверок, 108
 | `tests/WRoutes.Core.Checks` | 108 проверок + оракульные (Флойд, перебор разрезов/путей, ручной расчёт) |
 | `tools` | загрузка карты и нативной библиотеки |
 | `docs` | архитектура, установка, конфиг, тесты, скриншоты |
-| `release` | готовый архив (Git LFS) |
+| GitHub Release | готовый архив (`WRoutes-exe.zip`, release asset) |
 
 ## Известные ограничения
 
